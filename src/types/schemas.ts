@@ -20,6 +20,8 @@ export const hexColorSchema = z
   .string()
   .regex(/^#[0-9a-fA-F]{6}$/, "Avatar color must be a valid hex color.");
 
+export const avatarModeSchema = z.enum(["PHOTO", "COLOR"]);
+
 export const joinRoomSchema = z.object({
   roomId: roomSlugSchema,
 });
@@ -101,6 +103,7 @@ export const updateProfileSchema = z.object({
       `Display name must be at most ${MAX_USERNAME_LENGTH} characters.`
     ),
   avatarColor: hexColorSchema,
+  avatarMode: avatarModeSchema.optional(),
 });
 
 export const typingEventSchema = z.undefined({

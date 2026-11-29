@@ -1,11 +1,8 @@
 "use client";
 
 import { MessageSquare, Plus, X } from "lucide-react";
-import { IconButton } from "@/components/ui";
-import { cn } from "@/lib/cn";
-import type { RoomSummary } from "@/types/chat";
-import CreateRoomForm from "./CreateRoomForm";
-import ProfileSettingsForm from "./ProfileSettingsForm";
+import { Drawer, IconButton } from "@/components/ui";
+import type { AvatarMode, RoomSummary } from "@/types/chat";
 import RoomList from "./RoomList";
 import UserFooter from "./UserFooter";
 
@@ -15,73 +12,55 @@ interface ChannelSidebarProps {
   rooms: RoomSummary[];
   currentRoomId: string;
   onSelectRoom: (roomId: string) => void;
-  creatingRoom: boolean;
-  onToggleCreateRoom: () => void;
-  onCloseCreateRoom: () => void;
-  onCreateRoom: (
-    name: string,
-    description: string,
-    isPrivate: boolean
-  ) => Promise<string | null>;
+  onOpenCreateRoom: () => void;
   username: string;
   avatarColor: string;
   avatarImage?: string | null;
+  avatarMode?: AvatarMode;
   connected: boolean;
-  editingProfile: boolean;
-  onToggleProfile: () => void;
-  onCloseProfile: () => void;
-  onUpdateProfile?: (name: string, avatarColor: string) => Promise<string | null>;
+  canEditProfile: boolean;
+  onOpenProfile: () => void;
   onLeave: () => void;
 }
 
-export default function ChannelSidebar({
-  open,
-  onClose,
+function SidebarContent({
   rooms,
   currentRoomId,
   onSelectRoom,
-  creatingRoom,
-  onToggleCreateRoom,
-  onCloseCreateRoom,
-  onCreateRoom,
+  onOpenCreateRoom,
   username,
   avatarColor,
   avatarImage,
+  avatarMode,
   connected,
-  editingProfile,
-  onToggleProfile,
-  onCloseProfile,
-  onUpdateProfile,
+  canEditProfile,
+  onOpenProfile,
   onLeave,
-}: ChannelSidebarProps) {
+  onClose,
+  showCloseButton,
+}: Omit<ChannelSidebarProps, "open"> & { showCloseButton: boolean }) {
   return (
-    <aside
-      aria-label="Channels"
-      className={cn(
-        "fixed inset-y-0 left-0 z-40 w-64 bg-surface border-r border-border flex flex-col transition-transform duration-base lg:static lg:translate-x-0",
-        open ? "translate-x-0" : "-translate-x-full"
-      )}
-    >
-      {/* Brand header */}
-      <div className="h-14 px-4 border-b border-border flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="h-8 w-8 rounded-control bg-accent-soft border border-accent-text/30 flex items-center justify-center text-accent-text">
-            <MessageSquare className="h-4 w-4" />
+    <>
+      <div className="h-14 px-4 border-b border-border flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="h-8 w-8 rounded-control bg-accent-soft border border-accent-hover/30 flex items-center justify-center text-accent-text shrink-0">
+            <MessageSquare className="h-4 w-4" aria-hidden="true" />
           </div>
-          <span className="font-semibold tracking-tight text-text">
+          <span className="font-semibold tracking-tight text-text truncate">
             PulseChat
           </span>
         </div>
-        <IconButton
-          onClick={onClose}
-          className="lg:hidden p-1"
-          aria-label="Close rooms menu"
-        >
-          <X className="h-5 w-5" />
-        </IconButton>
+        {showCloseButton && (
+          <IconButton
+            onClick={onClose}
+            className="p-1"
+            aria-label="Close rooms menu"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </IconButton>
+        )}
       </div>
 
-      {/* Rooms list */}
       <div className="flex-1 overflow-y-auto p-3 space-y-4">
         <div>
           <div className="flex items-center justify-between px-2 mb-2">
@@ -89,21 +68,14 @@ export default function ChannelSidebar({
               Channels
             </span>
             <IconButton
-              onClick={onToggleCreateRoom}
+              onClick={onOpenCreateRoom}
               className="p-1"
               title="Create room"
               aria-label="Create room"
             >
-              <Plus className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             </IconButton>
           </div>
-
-          {creatingRoom && (
-            <CreateRoomForm
-              onCreateRoom={onCreateRoom}
-              onCancel={onCloseCreateRoom}
-            />
-          )}
 
           <RoomList
             rooms={rooms}
@@ -113,25 +85,45 @@ export default function ChannelSidebar({
         </div>
       </div>
 
-      {/* Current User Footer */}
       <UserFooter
         username={username}
         avatarColor={avatarColor}
         avatarImage={avatarImage}
+        avatarMode={avatarMode}
         connected={connected}
-        canEditProfile={Boolean(onUpdateProfile)}
-        onToggleProfile={onToggleProfile}
+        canEditProfile={canEditProfile}
+        onOpenProfile={onOpenProfile}
         onLeave={onLeave}
       />
+    </>
+  );
+}
 
-      {editingProfile && onUpdateProfile && (
-        <ProfileSettingsForm
-          initialName={username}
-          initialColor={avatarColor}
-          onUpdateProfile={onUpdateProfile}
-          onCancel={onCloseProfile}
-        />
-      )}
-    </aside>
+export default function ChannelSidebar({
+  open,
+  onClose,
+  ...rest
+}: ChannelSidebarProps) {
+  return (
+    <>
+      {/* Static desktop sidebar (lg+) */}
+      <aside
+        aria-label="Channels"
+        className="hidden lg:flex w-64 shrink-0 bg-surface border-r border-border flex-col"
+      >
+        <SidebarContent {...rest} onClose={onClose} showCloseButton={false} />
+      </aside>
+
+      {/* Mobile / tablet drawer (< lg) */}
+      <Drawer
+        open={open}
+        onClose={onClose}
+        side="left"
+        label="Channels"
+        backdropClassName="lg:hidden"
+      >
+        <SidebarContent {...rest} onClose={onClose} showCloseButton={true} />
+      </Drawer>
+    </>
   );
 }

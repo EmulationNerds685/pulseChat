@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { cn } from "@/lib/cn";
+import type { AvatarMode } from "@/types/chat";
 
 export function getInitials(name: string): string {
   return name
@@ -21,6 +22,7 @@ export interface AvatarProps {
   name: string;
   color: string;
   image?: string | null;
+  avatarMode?: AvatarMode;
   size?: AvatarSize | number;
   variant?: AvatarVariant;
   status?: AvatarStatus;
@@ -37,6 +39,7 @@ export function Avatar({
   name,
   color,
   image,
+  avatarMode,
   size = "md",
   variant = "auto",
   status,
@@ -47,8 +50,16 @@ export function Avatar({
       ? { px: size, textClass: size <= 28 ? "text-2xs" : "text-xs" }
       : SIZE_MAP[size];
 
+  const effectiveVariant: AvatarVariant =
+    avatarMode === "COLOR"
+      ? "color"
+      : avatarMode === "PHOTO"
+        ? "photo"
+        : variant;
+
   const showPhoto =
-    Boolean(image) && (variant === "auto" || variant === "photo");
+    Boolean(image) &&
+    (effectiveVariant === "auto" || effectiveVariant === "photo");
 
   const avatarEl = showPhoto ? (
     <Image

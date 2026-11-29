@@ -3,18 +3,21 @@ import GitHub from "next-auth/providers/github";
 import Google from "next-auth/providers/google";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import { getPrismaClient } from "@/server/db";
+import type { AvatarMode } from "@/types/chat";
 
 declare module "next-auth" {
   interface Session {
     user: {
       id: string;
       avatarColor: string;
+      avatarMode: AvatarMode;
       lastRoomId: string | null;
     } & DefaultSession["user"];
   }
 
   interface User {
     avatarColor?: string;
+    avatarMode?: AvatarMode;
     lastRoomId?: string | null;
   }
 }
@@ -34,6 +37,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => ({
       if (session.user) {
         session.user.id = user.id;
         session.user.avatarColor = user.avatarColor ?? "#6366f1";
+        session.user.avatarMode = user.avatarMode ?? "PHOTO";
         session.user.lastRoomId = user.lastRoomId ?? null;
       }
       return session;

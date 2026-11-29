@@ -1,12 +1,14 @@
 "use client";
 
-import type { RefObject } from "react";
+import { useMemo, type RefObject } from "react";
 import { isOwnMessage } from "@/lib/chatUiHelpers";
+import { groupMessages } from "@/lib/messageGrouping";
 import type { ChatMessage } from "@/types/chat";
 import EmptyRoomState from "./EmptyRoomState";
 import MessageItem from "./MessageItem";
+import SystemMessage from "./SystemMessage";
 
-interface MessageFeedProps {
+export interface MessageFeedProps {
   feedRef: RefObject<HTMLDivElement | null>;
   messagesEndRef: RefObject<HTMLDivElement | null>;
   messages: ChatMessage[];
@@ -33,16 +35,18 @@ export default function MessageFeed({
   onScroll,
   onLoadMore,
 }: MessageFeedProps) {
+  const entries = useMemo(() => groupMessages(messages), [messages]);
+
   return (
     <div
       ref={feedRef}
       role="log"
       aria-live="polite"
       onScroll={onScroll}
-      className="flex-1 overflow-y-auto px-4 py-5 space-y-3"
+      className="flex-1 overflow-y-auto px-4 py-5"
     >
       {hasMoreHistory && (
-        <div className="flex justify-center pb-2">
+        <div className="flex justify-center pb-3">
           <button
             type="button"
             disabled={loadingMoreHistory}
@@ -55,17 +59,55 @@ export default function MessageFeed({
           </button>
         </div>
       )}
+
       {messages.length === 0 ? (
         <EmptyRoomState roomName={roomName} isPrivate={isPrivate} />
       ) : (
-        messages.map((msg) => (
-          <MessageItem
-            key={msg.id}
-            message={msg}
-            isMe={isOwnMessage(msg, currentUserId, socketId)}
-          />
-        ))
+        <div className="flex flex-col">
+          {entries.map((entry) => {
+            if (entry.kind === "date") {
+              return (
+                <div
+                  key={entry.key}
+                  role="separator"
+                  aria-label={entry.label}
+                  suppressHydrationWarning
+                  className="flex items-center gap-3 my-4 first:mt-0"
+                >
+                  <div className="h-px flex-1 bg-border" />
+                  <span
+                    suppressHydrationWarning
+                    className="rounded-full border border-border bg-surface px-3 py-0.5 text-2xs font-medium text-text-muted"
+                  >
+                    {entry.label}
+                  </span>
+                  <div className="h-px flex-1 bg-border" />
+                </div>
+              );
+            }
+
+            if (entry.kind === "system") {
+              return (
+                <SystemMessage
+                  key={entry.message.id}
+                  message={entry.message}
+                />
+              );
+            }
+
+            return (
+              <MessageItem
+                key={entry.message.id}
+                message={entry.message}
+                isMe={isOwnMessage(entry.message, currentUserId, socketId)}
+                isFirstInGroup={entry.isFirstInGroup}
+                isLastInGroup={entry.isLastInGroup}
+              />
+            );
+          })}
+        </div>
       )}
+
       <div ref={messagesEndRef} />
     </div>
   );

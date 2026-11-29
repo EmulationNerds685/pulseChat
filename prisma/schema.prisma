@@ -6,14 +6,20 @@ datasource db {
   provider = "postgresql"
 }
 
+enum AvatarMode {
+  PHOTO
+  COLOR
+}
+
 // Auth.js (@auth/prisma-adapter) compatible models
 model User {
-  id            String    @id @default(cuid())
+  id            String     @id @default(cuid())
   name          String?
-  email         String?   @unique
+  email         String?    @unique
   emailVerified DateTime?
   image         String?
-  avatarColor   String    @default("#6366f1")
+  avatarColor   String     @default("#6366f1")
+  avatarMode    AvatarMode @default(PHOTO)
   lastRoomId    String?
 
   accounts    Account[]

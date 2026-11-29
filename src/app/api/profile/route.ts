@@ -30,11 +30,15 @@ export async function PATCH(request: Request) {
     data: {
       name: parsed.data.name,
       avatarColor: parsed.data.avatarColor,
+      ...(parsed.data.avatarMode !== undefined
+        ? { avatarMode: parsed.data.avatarMode }
+        : {}),
     },
     select: {
       id: true,
       name: true,
       avatarColor: true,
+      avatarMode: true,
       lastRoomId: true,
     },
   });

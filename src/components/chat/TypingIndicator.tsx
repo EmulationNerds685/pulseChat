@@ -19,11 +19,11 @@ export default function TypingIndicator({ otherTyping }: TypingIndicatorProps) {
   return (
     <div aria-live="polite" className="h-5 mb-1 px-1 flex items-center">
       {typingText && (
-        <div className="flex items-center gap-2 text-xs text-accent-text">
-          <span className="flex gap-0.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-accent-text animate-bounce [animation-delay:0ms]" />
-            <span className="h-1.5 w-1.5 rounded-full bg-accent-text animate-bounce [animation-delay:150ms]" />
-            <span className="h-1.5 w-1.5 rounded-full bg-accent-text animate-bounce [animation-delay:300ms]" />
+        <div className="flex items-center gap-2 text-xs text-text-secondary">
+          <span className="flex items-center gap-0.5" aria-hidden="true">
+            <span className="h-1.5 w-1.5 rounded-full bg-accent-text motion-safe:animate-bounce [animation-delay:0ms]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-accent-text motion-safe:animate-bounce [animation-delay:150ms]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-accent-text motion-safe:animate-bounce [animation-delay:300ms]" />
           </span>
           <span>{typingText}</span>
         </div>

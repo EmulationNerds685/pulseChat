@@ -12,23 +12,24 @@ export default function EmptyRoomState({
   isPrivate,
 }: EmptyRoomStateProps) {
   return (
-    <div className="h-full flex flex-col items-center justify-center text-center px-4">
-      <div className="h-12 w-12 rounded-card bg-surface border border-border flex items-center justify-center text-accent-text mb-3">
+    <div className="h-full flex flex-col items-center justify-center text-center px-6 py-10">
+      <div className="h-14 w-14 rounded-card bg-accent-soft border border-accent-hover/25 flex items-center justify-center text-accent-text mb-4">
         {isPrivate ? (
-          <Lock className="h-6 w-6" />
+          <Lock className="h-6 w-6" aria-hidden="true" />
         ) : (
-          <Hash className="h-6 w-6" />
+          <Hash className="h-6 w-6" aria-hidden="true" />
         )}
       </div>
-      <h3 className="text-base font-semibold text-text">
+      <h3 className="text-lg font-semibold text-text">
         Welcome to{" "}
-        <span className="font-mono">
+        <span className="font-mono text-accent-text">
           {isPrivate ? roomName : `#${roomName}`}
         </span>
       </h3>
-      <p className="text-sm text-text-muted mt-1 max-w-sm">
-        This is the beginning of the conversation. Send a message below to get
-        started!
+      <p className="text-sm text-text-muted mt-1.5 max-w-md leading-relaxed">
+        {isPrivate
+          ? "This is the beginning of this private room. Send a message below to get started."
+          : "This is the beginning of the conversation. Send a message below to get started."}
       </p>
     </div>
   );

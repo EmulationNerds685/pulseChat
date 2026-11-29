@@ -1,24 +1,27 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
 import { useDrawers } from "@/hooks/useDrawers";
 import { useMessageScroll } from "@/hooks/useMessageScroll";
 import { useTypingEmitter } from "@/hooks/useTypingEmitter";
 import type {
+  AvatarMode,
   ChatMessage,
   OnlineUser,
   RoomSummary,
   TypingUser,
 } from "@/types/chat";
 import ChannelSidebar from "./ChannelSidebar";
+import ConnectionBanner from "./ConnectionBanner";
+import CreateRoomModal from "./CreateRoomModal";
 import DeleteRoomDialog from "./DeleteRoomDialog";
-import EditRoomForm from "./EditRoomForm";
+import EditRoomModal from "./EditRoomModal";
+import JumpToLatestPill from "./JumpToLatestPill";
 import MessageComposer from "./MessageComposer";
 import MessageFeed from "./MessageFeed";
-import MobileOverlay from "./MobileOverlay";
 import NoticeBanner from "./NoticeBanner";
 import OnlineUsersSidebar from "./OnlineUsersSidebar";
+import ProfileModal from "./ProfileModal";
 import RoomHeader from "./RoomHeader";
 import TypingIndicator from "./TypingIndicator";
 
@@ -27,6 +30,7 @@ export interface ChatWorkspaceProps {
   username: string;
   avatarColor: string;
   avatarImage?: string | null;
+  avatarMode?: AvatarMode;
   socketId: string | undefined;
   connected: boolean;
   currentRoomId: string;
@@ -49,7 +53,11 @@ export interface ChatWorkspaceProps {
     updates: { name?: string; description?: string; isPrivate?: boolean }
   ) => Promise<string | null>;
   onDeleteRoom?: (roomId: string) => Promise<string | null>;
-  onUpdateProfile?: (name: string, avatarColor: string) => Promise<string | null>;
+  onUpdateProfile?: (
+    name: string,
+    avatarColor: string,
+    avatarMode: AvatarMode
+  ) => Promise<string | null>;
   onSendMessage: (content: string) => void;
   onLoadMoreHistory?: () => void;
   onTypingStart: () => void;
@@ -62,6 +70,7 @@ export default function ChatWorkspace({
   username,
   avatarColor,
   avatarImage,
+  avatarMode = "PHOTO",
   socketId,
   connected,
   currentRoomId,
@@ -100,26 +109,6 @@ export default function ChatWorkspace({
     setConfirmingDeleteRoom(false);
   }, [currentRoomId]);
 
-  const handleEscapeTopLayer = useCallback(() => {
-    if (confirmingDeleteRoom) {
-      setConfirmingDeleteRoom(false);
-      return true;
-    }
-    if (editingRoom) {
-      setEditingRoom(false);
-      return true;
-    }
-    if (creatingRoom) {
-      setCreatingRoom(false);
-      return true;
-    }
-    if (editingProfile) {
-      setEditingProfile(false);
-      return true;
-    }
-    return false;
-  }, [confirmingDeleteRoom, editingRoom, creatingRoom, editingProfile]);
-
   const {
     showRoomsDrawer,
     showUsersDrawer,
@@ -127,10 +116,8 @@ export default function ChatWorkspace({
     closeRoomsDrawer,
     toggleUsersDrawer,
     closeUsersDrawer,
-    closeAllDrawers,
   } = useDrawers({
     currentRoomId,
-    onEscapeTopLayer: handleEscapeTopLayer,
   });
 
   const {
@@ -175,30 +162,26 @@ export default function ChatWorkspace({
 
   return (
     <div className="h-dvh flex bg-canvas text-text overflow-hidden">
-      <MobileOverlay
-        showRoomsDrawer={showRoomsDrawer}
-        showUsersDrawer={showUsersDrawer}
-        onClose={closeAllDrawers}
-      />
-
       <ChannelSidebar
         open={showRoomsDrawer}
         onClose={closeRoomsDrawer}
         rooms={rooms}
         currentRoomId={currentRoomId}
         onSelectRoom={handleSelectRoom}
-        creatingRoom={creatingRoom}
-        onToggleCreateRoom={() => setCreatingRoom((v) => !v)}
-        onCloseCreateRoom={() => setCreatingRoom(false)}
-        onCreateRoom={onCreateRoom}
+        onOpenCreateRoom={() => {
+          closeRoomsDrawer();
+          setCreatingRoom(true);
+        }}
         username={username}
         avatarColor={avatarColor}
         avatarImage={avatarImage}
+        avatarMode={avatarMode}
         connected={connected}
-        editingProfile={editingProfile}
-        onToggleProfile={() => setEditingProfile((v) => !v)}
-        onCloseProfile={() => setEditingProfile(false)}
-        onUpdateProfile={onUpdateProfile}
+        canEditProfile={Boolean(onUpdateProfile)}
+        onOpenProfile={() => {
+          closeRoomsDrawer();
+          setEditingProfile(true);
+        }}
         onLeave={onLeave}
       />
 
@@ -216,21 +199,7 @@ export default function ChatWorkspace({
           onToggleUsersDrawer={toggleUsersDrawer}
         />
 
-        {confirmingDeleteRoom && activeRoom && onDeleteRoom && (
-          <DeleteRoomDialog
-            room={activeRoom}
-            onDeleteRoom={onDeleteRoom}
-            onClose={() => setConfirmingDeleteRoom(false)}
-          />
-        )}
-
-        {editingRoom && activeRoom && onEditRoom && (
-          <EditRoomForm
-            room={activeRoom}
-            onEditRoom={onEditRoom}
-            onCancel={() => setEditingRoom(false)}
-          />
-        )}
+        <ConnectionBanner connected={connected} />
 
         <NoticeBanner notice={notice} onDismiss={onDismissNotice} />
 
@@ -249,18 +218,10 @@ export default function ChatWorkspace({
         />
 
         <div className="px-4 pb-4 pt-2 shrink-0 relative">
-          {unreadBelowCount > 0 && (
-            <div className="flex justify-center mb-2">
-              <button
-                type="button"
-                onClick={handleJumpToLatest}
-                className="inline-flex items-center gap-1.5 rounded-full border border-accent-hover/40 bg-accent/90 hover:bg-accent-hover px-3 py-1 text-xs font-medium text-on-accent shadow-lg transition duration-fast cursor-pointer"
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-                <span>Jump to latest ({unreadBelowCount} new)</span>
-              </button>
-            </div>
-          )}
+          <JumpToLatestPill
+            count={unreadBelowCount}
+            onClick={handleJumpToLatest}
+          />
 
           <TypingIndicator otherTyping={otherTyping} />
 
@@ -280,6 +241,43 @@ export default function ChatWorkspace({
         onlineUsers={onlineUsers}
         socketId={socketId}
       />
+
+      {/* Modals */}
+      <CreateRoomModal
+        open={creatingRoom}
+        onClose={() => setCreatingRoom(false)}
+        onCreateRoom={onCreateRoom}
+      />
+
+      {onEditRoom && (
+        <EditRoomModal
+          open={editingRoom}
+          room={activeRoom ?? null}
+          onClose={() => setEditingRoom(false)}
+          onEditRoom={onEditRoom}
+        />
+      )}
+
+      {onDeleteRoom && (
+        <DeleteRoomDialog
+          open={confirmingDeleteRoom}
+          room={activeRoom ?? null}
+          onClose={() => setConfirmingDeleteRoom(false)}
+          onDeleteRoom={onDeleteRoom}
+        />
+      )}
+
+      {onUpdateProfile && (
+        <ProfileModal
+          open={editingProfile}
+          onClose={() => setEditingProfile(false)}
+          initialName={username}
+          initialColor={avatarColor}
+          initialAvatarMode={avatarMode}
+          avatarImage={avatarImage}
+          onUpdateProfile={onUpdateProfile}
+        />
+      )}
     </div>
   );
 }

@@ -11,8 +11,8 @@ export interface BadgeProps {
 }
 
 const TONE_CLASSES: Record<NonNullable<BadgeProps["tone"]>, string> = {
-  neutral: "bg-surface-raised text-text-secondary",
-  accent: "bg-accent-soft text-text",
+  neutral: "bg-surface-raised text-text-muted",
+  accent: "bg-accent text-on-accent",
   success: "bg-success-soft text-success",
   warning: "bg-warning-soft text-warning-text",
   danger: "bg-danger-soft text-danger-text",

@@ -66,6 +66,7 @@ export function createPrismaSocketAuthenticator(
       id: session.user.id,
       username: fallbackName.slice(0, 24),
       avatarColor: session.user.avatarColor || "#6366f1",
+      avatarMode: session.user.avatarMode ?? "PHOTO",
       email: session.user.email,
       image: session.user.image,
       lastRoomId: session.user.lastRoomId,

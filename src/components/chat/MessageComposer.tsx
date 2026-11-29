@@ -3,7 +3,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { IconButton } from "@/components/ui";
-import { COMPOSER_MAX_HEIGHT_PX, MAX_MESSAGE_LENGTH } from "@/types/constants";
+import { cn } from "@/lib/cn";
+import {
+  COMPOSER_COUNTER_THRESHOLD,
+  COMPOSER_MAX_HEIGHT_PX,
+  MAX_MESSAGE_LENGTH,
+} from "@/types/constants";
 
 export interface MessageComposerProps {
   connected: boolean;
@@ -12,6 +17,10 @@ export interface MessageComposerProps {
   onDraftChange: (value: string) => void;
   onStopTyping: () => void;
 }
+
+const COUNTER_VISIBLE_AT = Math.floor(
+  MAX_MESSAGE_LENGTH * COMPOSER_COUNTER_THRESHOLD
+);
 
 export default function MessageComposer({
   connected,
@@ -22,6 +31,7 @@ export default function MessageComposer({
 }: MessageComposerProps) {
   const [draft, setDraft] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const isComposingRef = useRef(false);
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
@@ -44,38 +54,95 @@ export default function MessageComposer({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (
+      isComposingRef.current ||
+      e.nativeEvent.isComposing ||
+      e.keyCode === 229
+    ) {
+      return;
+    }
+
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     }
   };
 
+  const showCounter = draft.length >= COUNTER_VISIBLE_AT;
+  const atLimit = draft.length >= MAX_MESSAGE_LENGTH;
+
   return (
-    <div className="flex items-end gap-2 rounded-card border border-border bg-surface/90 p-2 focus-within:border-accent-hover/70 focus-within:ring-2 focus-within:ring-accent-soft transition duration-fast">
-      <textarea
-        ref={textareaRef}
-        rows={1}
-        maxLength={MAX_MESSAGE_LENGTH}
-        value={draft}
-        onChange={(e) => handleChange(e.target.value)}
-        onKeyDown={handleKeyDown}
-        disabled={!connected}
-        placeholder={
-          connected
-            ? `Message ${roomLabel}… (Enter to send)`
-            : "Reconnecting to server…"
-        }
-        className="flex-1 resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm text-text placeholder:text-text-muted focus:outline-none max-h-32"
-      />
-      <IconButton
-        variant="primary"
-        onClick={handleSend}
-        disabled={!connected || !draft.trim()}
-        aria-label="Send message"
-        className="h-9 w-9 shrink-0 rounded-xl p-0"
-      >
-        <Send className="h-4 w-4" />
-      </IconButton>
+    <div
+      className={cn(
+        "flex flex-col rounded-card border transition duration-fast",
+        connected
+          ? "border-border bg-surface focus-within:border-accent-hover/70 focus-within:ring-2 focus-within:ring-accent-soft"
+          : "border-warning/30 bg-surface/60"
+      )}
+    >
+      <div className="flex items-end gap-2 p-2">
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          maxLength={MAX_MESSAGE_LENGTH}
+          value={draft}
+          onChange={(e) => handleChange(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onCompositionEnd={() => {
+            isComposingRef.current = false;
+          }}
+          disabled={!connected}
+          aria-label={
+            connected ? `Message ${roomLabel}` : "Reconnecting to server"
+          }
+          placeholder={
+            connected
+              ? `Message ${roomLabel}… (Enter to send)`
+              : "Reconnecting…"
+          }
+          className={cn(
+            "flex-1 resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm leading-relaxed text-text placeholder:text-text-muted focus:outline-none max-h-48",
+            !connected && "cursor-not-allowed opacity-70"
+          )}
+        />
+
+        <div className="flex items-center gap-2 shrink-0">
+          {showCounter && (
+            <span
+              aria-live="polite"
+              className={cn(
+                "font-mono text-2xs tabular-nums",
+                atLimit ? "text-danger-text font-medium" : "text-text-muted"
+              )}
+            >
+              {draft.length}/{MAX_MESSAGE_LENGTH}
+            </span>
+          )}
+
+          <IconButton
+            variant="primary"
+            onClick={handleSend}
+            disabled={!connected || !draft.trim()}
+            aria-label="Send message"
+            className="h-9 w-9 shrink-0 rounded-xl p-0"
+          >
+            <Send className="h-4 w-4" aria-hidden="true" />
+          </IconButton>
+        </div>
+      </div>
+
+      {!connected && (
+        <div className="flex items-center gap-2 border-t border-warning/20 bg-warning-soft px-3 py-1.5 text-xs text-warning-text rounded-b-card">
+          <span
+            className="h-1.5 w-1.5 rounded-full bg-warning shrink-0"
+            aria-hidden="true"
+          />
+          <span>Reconnecting… Messaging is paused until connection resumes.</span>
+        </div>
+      )}
     </div>
   );
 }

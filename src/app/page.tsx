@@ -8,6 +8,7 @@ import { rejoinOnReconnect } from "@/lib/chatActions";
 import JoinScreen from "@/components/JoinScreen";
 import ChatWorkspace from "@/components/chat/ChatWorkspace";
 import type {
+  AvatarMode,
   ChatMessage,
   OnlineUser,
   RateLimitedPayload,
@@ -224,10 +225,15 @@ export default function HomePage() {
   });
 
   const handleUpdateProfile = useCallback(
-    async (name: string, color: string): Promise<string | null> => {
+    async (
+      name: string,
+      color: string,
+      avatarMode?: AvatarMode
+    ): Promise<string | null> => {
       const parsed = updateProfileSchema.safeParse({
         name,
         avatarColor: color,
+        ...(avatarMode ? { avatarMode } : {}),
       });
       if (!parsed.success) {
         return formatZodError(parsed.error);
@@ -324,6 +330,7 @@ export default function HomePage() {
       username={username}
       avatarColor={avatarColor}
       avatarImage={currentUser.image ?? null}
+      avatarMode={currentUser.avatarMode ?? "PHOTO"}
       socketId={socketId}
       connected={connected}
       currentRoomId={currentRoomId}

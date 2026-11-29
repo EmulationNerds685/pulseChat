@@ -1,30 +1,30 @@
 "use client";
 
+import { formatFullTimestamp, formatMessageTime } from "@/lib/messageGrouping";
 import type { ChatMessage } from "@/types/chat";
-
-function formatTime(iso: string): string {
-  try {
-    return new Date(iso).toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-  } catch {
-    return "";
-  }
-}
 
 interface SystemMessageProps {
   message: ChatMessage;
 }
 
 export default function SystemMessage({ message }: SystemMessageProps) {
+  const timeLabel = formatMessageTime(message.timestamp);
+  const fullTimestamp = formatFullTimestamp(message.timestamp);
+
   return (
-    <div className="flex justify-center py-1">
-      <span className="inline-flex items-center gap-2 rounded-full bg-surface/90 border border-border px-3 py-1 text-xs text-text-secondary">
+    <div className="flex justify-center py-2">
+      <span className="inline-flex items-center gap-2 rounded-full bg-surface/80 border border-border px-3 py-1 text-xs text-text-muted">
         <span>{message.content}</span>
-        <span className="text-2xs font-mono text-text-muted">
-          {formatTime(message.timestamp)}
-        </span>
+        {timeLabel && (
+          <time
+            dateTime={message.timestamp}
+            title={fullTimestamp}
+            suppressHydrationWarning
+            className="text-2xs font-mono text-text-muted"
+          >
+            {timeLabel}
+          </time>
+        )}
       </span>
     </div>
   );

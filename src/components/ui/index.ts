@@ -7,6 +7,7 @@ export {
   type ButtonVariant,
 } from "./Button";
 export { Checkbox, type CheckboxProps } from "./Checkbox";
+export { Drawer, type DrawerProps } from "./Drawer";
 export { IconButton, type IconButtonProps } from "./IconButton";
 export { Input, type InputProps } from "./Input";
 export { Modal, type ModalProps } from "./Modal";

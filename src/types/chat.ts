@@ -9,10 +9,13 @@ import type {
   updateProfileSchema,
 } from "./schemas";
 
+export type AvatarMode = "PHOTO" | "COLOR";
+
 export interface AuthenticatedUser {
   id: string;
   username: string;
   avatarColor: string;
+  avatarMode?: AvatarMode;
   email?: string | null;
   image?: string | null;
   lastRoomId?: string | null;
@@ -26,6 +29,7 @@ export interface ChatMessage {
   userId?: string;
   avatarColor?: string;
   avatarImage?: string | null;
+  avatarMode?: AvatarMode;
   content: string;
   roomId: string;
   timestamp: string;
@@ -46,6 +50,7 @@ export interface OnlineUser {
   username: string;
   avatarColor: string;
   avatarImage?: string | null;
+  avatarMode?: AvatarMode;
 }
 
 export interface TypingUser {

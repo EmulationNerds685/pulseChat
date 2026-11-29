@@ -1,6 +1,7 @@
 import type { Server as HttpServer } from "node:http";
 import type { createAdapter } from "@socket.io/redis-adapter";
 import { Server, type Socket } from "socket.io";
+import { slugifyRoomName } from "../lib/roomSlug";
 import type {
   ChatMessage,
   ClientToServerEvents,
@@ -9,7 +10,6 @@ import type {
   SocketData,
   UserRecord,
 } from "../types/chat";
-import { MAX_ROOM_NAME_LENGTH } from "../types/constants";
 import {
   createRoomSchema,
   deleteRoomSchema,
@@ -262,6 +262,7 @@ export function attachChatSocketServer(
           username: authUser.username,
           avatarColor: authUser.avatarColor,
           avatarImage: authUser.image ?? null,
+          avatarMode: authUser.avatarMode ?? "PHOTO",
           roomId: targetRoomId,
         };
         await store.setUser(userRecord);
@@ -323,11 +324,7 @@ export function attachChatSocketServer(
           return;
         }
 
-        const slug = parsed.data.name
-          .toLowerCase()
-          .replace(/[^a-z0-9-_ ]/g, "")
-          .replace(/\s+/g, "-")
-          .slice(0, MAX_ROOM_NAME_LENGTH);
+        const slug = slugifyRoomName(parsed.data.name);
 
         if (!slug) {
           ack?.({ ok: false, error: "Enter a valid room name." });
@@ -474,6 +471,7 @@ export function attachChatSocketServer(
           userId: authUser.id,
           avatarColor: user.avatarColor,
           avatarImage: user.avatarImage ?? authUser.image ?? null,
+          avatarMode: user.avatarMode ?? authUser.avatarMode ?? "PHOTO",
           content: parsed.data.content,
           roomId: user.roomId,
           timestamp: new Date().toISOString(),
@@ -539,9 +537,9 @@ export function attachChatSocketServer(
       const ack =
         typeof args[args.length - 1] === "function"
           ? (args[args.length - 1] as (res: {
-              ok: boolean;
-              error?: string;
-            }) => void)
+            ok: boolean;
+            error?: string;
+          }) => void)
           : undefined;
       const rawPayload = typeof args[0] === "function" ? undefined : args[0];
 
@@ -567,9 +565,9 @@ export function attachChatSocketServer(
       const ack =
         typeof args[args.length - 1] === "function"
           ? (args[args.length - 1] as (res: {
-              ok: boolean;
-              error?: string;
-            }) => void)
+            ok: boolean;
+            error?: string;
+          }) => void)
           : undefined;
       const rawPayload = typeof args[0] === "function" ? undefined : args[0];
 
