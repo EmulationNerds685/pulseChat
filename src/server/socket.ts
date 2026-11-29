@@ -1,0 +1,612 @@
+import type { Server as HttpServer } from "node:http";
+import type { createAdapter } from "@socket.io/redis-adapter";
+import { Server, type Socket } from "socket.io";
+import type {
+  ChatMessage,
+  ClientToServerEvents,
+  RateLimitedEvent,
+  ServerToClientEvents,
+  SocketData,
+  UserRecord,
+} from "../types/chat";
+import {
+  createRoomSchema,
+  deleteRoomSchema,
+  editRoomSchema,
+  formatZodError,
+  joinRoomSchema,
+  loadMoreHistorySchema,
+  sendMessageSchema,
+  typingEventSchema,
+} from "../types/schemas";
+import type { SocketAuthenticator } from "./auth";
+import { resolveCorsOrigin } from "./cors";
+import {
+  InMemoryChatRateLimiter,
+  type ChatRateLimiter,
+  type RateLimitConfigMap,
+} from "./rateLimiter";
+import {
+  HISTORY_PAGE_SIZE,
+  InMemoryChatStateStore,
+  type ChatStateStore,
+} from "./state";
+
+export interface AttachChatSocketServerOptions {
+  roomCountsThrottleMs?: number;
+  store?: ChatStateStore;
+  rateLimiter?: ChatRateLimiter;
+  rateLimits?: Partial<RateLimitConfigMap>;
+  allowedOriginsEnv?: string;
+  isProduction?: boolean;
+  authenticateSocket?: SocketAuthenticator;
+  adapter?: ReturnType<typeof createAdapter>;
+}
+
+export type ChatSocketServer = Server<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  Record<string, never>,
+  SocketData
+>;
+
+type ChatServerSocket = Socket<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  Record<string, never>,
+  SocketData
+>;
+
+function makeMessageId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function attachChatSocketServer(
+  httpServer: HttpServer,
+  options: AttachChatSocketServerOptions = {}
+): { io: ChatSocketServer; store: ChatStateStore } {
+  const roomCountsThrottleMs = options.roomCountsThrottleMs ?? 1000;
+  const store: ChatStateStore = options.store ?? new InMemoryChatStateStore();
+  const rateLimiter: ChatRateLimiter =
+    options.rateLimiter ?? new InMemoryChatRateLimiter(options.rateLimits);
+  const authenticateSocket: SocketAuthenticator =
+    options.authenticateSocket ?? (async () => null);
+
+  const isProduction =
+    options.isProduction ??
+    (process.env.NODE_ENV === "production" || process.argv.includes("--prod"));
+  const corsOrigin = resolveCorsOrigin({
+    allowedOriginsEnv: options.allowedOriginsEnv ?? process.env.ALLOWED_ORIGINS,
+    isProduction,
+  });
+
+  const io: ChatSocketServer = new Server<
+    ClientToServerEvents,
+    ServerToClientEvents,
+    Record<string, never>,
+    SocketData
+  >(httpServer, {
+    path: "/api/socketio",
+    cors: {
+      origin: corsOrigin,
+      methods: ["GET", "POST"],
+      credentials: true,
+    },
+    ...(options.adapter ? { adapter: options.adapter } : {}),
+  });
+
+  // Authenticate every Socket.IO handshake via session cookie (or injected authenticator)
+  io.use(async (socket, next) => {
+    try {
+      const user = await authenticateSocket(socket);
+      if (!user) {
+        next(new Error("Unauthorized"));
+        return;
+      }
+      socket.data.user = user;
+      next();
+    } catch (err) {
+      console.error("> Socket authentication error:", err);
+      next(new Error("Unauthorized"));
+    }
+  });
+
+  async function enforceRateLimit(
+    socket: ChatServerSocket,
+    event: RateLimitedEvent,
+    ack?: (res: { ok: false; error: string }) => void
+  ): Promise<boolean> {
+    const result = await rateLimiter.consume(event, socket.id);
+    if (result.allowed) return true;
+
+    const retrySeconds = Math.max(1, Math.ceil(result.retryAfterMs / 1000));
+    const message = `Rate limit exceeded for ${event}. Please try again in ${retrySeconds}s.`;
+    socket.emit("rate_limited", {
+      event,
+      retryAfterMs: result.retryAfterMs,
+      message,
+    });
+    ack?.({ ok: false, error: message });
+    return false;
+  }
+
+  async function clearTypingAndBroadcast(
+    roomId: string,
+    socketId: string
+  ): Promise<void> {
+    if (await store.clearTyping(roomId, socketId)) {
+      io.to(roomId).emit("typing_update", await store.getTypingUsers(roomId));
+    }
+  }
+
+  async function broadcastRoomsListToAuthorizedSockets(
+    targetRoomId?: string
+  ): Promise<void> {
+    const sockets = await io.fetchSockets();
+    await Promise.all(
+      sockets.map(async (s) => {
+        const authUser = s.data.user;
+        if (!authUser) return;
+        if (targetRoomId && !(await store.canAccessRoom(targetRoomId, authUser.id))) {
+          return;
+        }
+        const list = await store.getRoomsForUser(authUser.id);
+        s.emit("rooms_list", list);
+      })
+    );
+  }
+
+  let lastCountsEmitAt = 0;
+  let countsTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function emitRoomCounts(): void {
+    void store
+      .getPublicRoomCounts()
+      .then((counts) => {
+        io.emit("room_counts", counts);
+      })
+      .catch((err) => {
+        console.error("> Failed to broadcast room counts:", err);
+      });
+  }
+
+  function scheduleRoomCountsBroadcast(): void {
+    const now = Date.now();
+    const elapsed = now - lastCountsEmitAt;
+
+    if (elapsed >= roomCountsThrottleMs) {
+      if (countsTimer) {
+        clearTimeout(countsTimer);
+        countsTimer = null;
+      }
+      lastCountsEmitAt = now;
+      emitRoomCounts();
+      return;
+    }
+
+    if (!countsTimer) {
+      countsTimer = setTimeout(() => {
+        countsTimer = null;
+        lastCountsEmitAt = Date.now();
+        emitRoomCounts();
+      }, roomCountsThrottleMs - elapsed);
+      countsTimer.unref();
+    }
+  }
+
+  httpServer.once("close", () => {
+    if (countsTimer) {
+      clearTimeout(countsTimer);
+      countsTimer = null;
+    }
+  });
+
+  io.on("connection", (socket) => {
+    const authUser = socket.data.user;
+
+    void store
+      .getRoomsForUser(authUser.id)
+      .then((summary) => {
+        socket.emit("rooms_list", summary);
+      })
+      .catch((err) => {
+        console.error("> Failed to load rooms list on connect:", err);
+      });
+
+    socket.on("join_room", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "join_room", ack))) return;
+
+        const parsed = joinRoomSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const { roomId: targetRoomId } = parsed.data;
+        const roomMeta = await store.getRoomMeta(targetRoomId);
+        if (!roomMeta) {
+          ack?.({ ok: false, error: "Room does not exist." });
+          return;
+        }
+
+        if (!(await store.canAccessRoom(targetRoomId, authUser.id))) {
+          ack?.({
+            ok: false,
+            error: "Forbidden: you do not have access to this private room.",
+          });
+          return;
+        }
+
+        const prev = await store.getUser(socket.id);
+        if (prev && prev.roomId !== targetRoomId) {
+          socket.leave(prev.roomId);
+          await clearTypingAndBroadcast(prev.roomId, socket.id);
+
+          const leaveMsg = await store.pushMessage(prev.roomId, {
+            id: makeMessageId(),
+            type: "system",
+            sender: "System",
+            content: `${prev.username} left #${prev.roomId}`,
+            roomId: prev.roomId,
+            timestamp: new Date().toISOString(),
+          });
+          io.to(prev.roomId).emit("new_message", leaveMsg);
+        }
+
+        const isRoomChange = !prev || prev.roomId !== targetRoomId;
+        const userRecord: UserRecord = {
+          id: socket.id,
+          userId: authUser.id,
+          username: authUser.username,
+          avatarColor: authUser.avatarColor,
+          roomId: targetRoomId,
+        };
+        await store.setUser(userRecord);
+        socket.join(targetRoomId);
+
+        await store.setUserLastRoom(authUser.id, targetRoomId);
+
+        if (prev && prev.roomId !== targetRoomId) {
+          io.to(prev.roomId).emit(
+            "room_users",
+            await store.getUsersInRoom(prev.roomId)
+          );
+        }
+
+        const history = await store.getRoomHistory(targetRoomId, {
+          limit: HISTORY_PAGE_SIZE,
+        });
+        socket.emit("room_history", {
+          roomId: targetRoomId,
+          messages: history.messages,
+          hasMore: history.hasMore,
+          nextCursor: history.nextCursor,
+        });
+
+        if (isRoomChange) {
+          const joinMsg = await store.pushMessage(targetRoomId, {
+            id: makeMessageId(),
+            type: "system",
+            sender: "System",
+            content: `${authUser.username} joined #${targetRoomId}`,
+            roomId: targetRoomId,
+            timestamp: new Date().toISOString(),
+          });
+          io.to(targetRoomId).emit("new_message", joinMsg);
+        }
+
+        io.to(targetRoomId).emit(
+          "room_users",
+          await store.getUsersInRoom(targetRoomId)
+        );
+        scheduleRoomCountsBroadcast();
+
+        socket.emit("typing_update", await store.getTypingUsers(targetRoomId));
+
+        ack?.({ ok: true, user: userRecord, roomId: targetRoomId });
+      } catch (err) {
+        console.error("> Error in join_room:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("create_room", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "create_room", ack))) return;
+
+        const parsed = createRoomSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const slug = parsed.data.name
+          .toLowerCase()
+          .replace(/[^a-z0-9-_ ]/g, "")
+          .replace(/\s+/g, "-")
+          .slice(0, 24);
+
+        if (!slug) {
+          ack?.({ ok: false, error: "Enter a valid room name." });
+          return;
+        }
+        if (await store.hasRoom(slug)) {
+          ack?.({ ok: false, error: `Room #${slug} already exists.` });
+          return;
+        }
+
+        const isPrivate = Boolean(parsed.data.isPrivate);
+        const summary = await store.createRoom({
+          id: slug,
+          name: slug,
+          description: parsed.data.description || "Custom chat room",
+          isPrivate,
+          ownerId: authUser.id,
+        });
+
+        if (isPrivate) {
+          socket.emit("rooms_list", await store.getRoomsForUser(authUser.id));
+        } else {
+          await broadcastRoomsListToAuthorizedSockets();
+        }
+        ack?.({ ok: true, room: summary });
+      } catch (err) {
+        console.error("> Error in create_room:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("edit_room", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "edit_room", ack))) return;
+
+        const parsed = editRoomSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const { roomId, name, description, isPrivate } = parsed.data;
+        const roomMeta = await store.getRoomMeta(roomId);
+        if (!roomMeta) {
+          ack?.({ ok: false, error: "Room does not exist." });
+          return;
+        }
+        if (!roomMeta.ownerId || roomMeta.ownerId !== authUser.id) {
+          ack?.({
+            ok: false,
+            error: "Forbidden: only the room owner can edit this room.",
+          });
+          return;
+        }
+
+        const updated = await store.updateRoom(roomId, {
+          name,
+          description,
+          isPrivate,
+        });
+        if (!updated) {
+          ack?.({ ok: false, error: "Room does not exist." });
+          return;
+        }
+
+        await broadcastRoomsListToAuthorizedSockets();
+        ack?.({ ok: true, room: updated });
+      } catch (err) {
+        console.error("> Error in edit_room:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("delete_room", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "delete_room", ack))) return;
+
+        const parsed = deleteRoomSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const { roomId } = parsed.data;
+        const roomMeta = await store.getRoomMeta(roomId);
+        if (!roomMeta) {
+          ack?.({ ok: false, error: "Room does not exist." });
+          return;
+        }
+        if (!roomMeta.ownerId || roomMeta.ownerId !== authUser.id) {
+          ack?.({
+            ok: false,
+            error: "Forbidden: only the room owner can delete this room.",
+          });
+          return;
+        }
+
+        io.to(roomId).emit("room_deleted", { roomId });
+
+        const socketsInRoom = await io.in(roomId).fetchSockets();
+        for (const s of socketsInRoom) {
+          s.leave(roomId);
+          await store.deleteUser(s.id);
+        }
+
+        await store.deleteRoom(roomId);
+        await broadcastRoomsListToAuthorizedSockets();
+        ack?.({ ok: true, roomId });
+      } catch (err) {
+        console.error("> Error in delete_room:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("send_message", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "send_message", ack))) return;
+
+        const parsed = sendMessageSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const user = await store.getUser(socket.id);
+        if (!user) {
+          ack?.({ ok: false, error: "Join a room first." });
+          return;
+        }
+
+        if (!(await store.canAccessRoom(user.roomId, authUser.id))) {
+          ack?.({
+            ok: false,
+            error: "Forbidden: you do not have access to this room.",
+          });
+          return;
+        }
+
+        const draft: ChatMessage = {
+          id: makeMessageId(),
+          type: "message",
+          sender: user.username,
+          senderId: socket.id,
+          userId: authUser.id,
+          avatarColor: user.avatarColor,
+          content: parsed.data.content,
+          roomId: user.roomId,
+          timestamp: new Date().toISOString(),
+        };
+
+        const msg = await store.pushMessage(user.roomId, draft);
+        await clearTypingAndBroadcast(user.roomId, socket.id);
+        io.to(user.roomId).emit("new_message", msg);
+        ack?.({ ok: true, message: msg });
+      } catch (err) {
+        console.error("> Error in send_message:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("load_more_history", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "load_more_history", ack))) return;
+
+        const parsed = loadMoreHistorySchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const user = await store.getUser(socket.id);
+        if (!user) {
+          ack?.({ ok: false, error: "Join a room first." });
+          return;
+        }
+
+        const { roomId, cursor, limit } = parsed.data;
+        if (!(await store.hasRoom(roomId))) {
+          ack?.({ ok: false, error: "Room does not exist." });
+          return;
+        }
+        if (!(await store.canAccessRoom(roomId, authUser.id))) {
+          ack?.({
+            ok: false,
+            error: "Forbidden: you do not have access to this private room.",
+          });
+          return;
+        }
+
+        const page = await store.getRoomHistory(roomId, {
+          limit: limit ?? HISTORY_PAGE_SIZE,
+          beforeId: cursor,
+        });
+
+        ack?.({
+          ok: true,
+          messages: page.messages,
+          hasMore: page.hasMore,
+          nextCursor: page.nextCursor,
+        });
+      } catch (err) {
+        console.error("> Error in load_more_history:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("typing_start", async (...args: unknown[]) => {
+      const ack =
+        typeof args[args.length - 1] === "function"
+          ? (args[args.length - 1] as (res: {
+              ok: boolean;
+              error?: string;
+            }) => void)
+          : undefined;
+      const rawPayload = typeof args[0] === "function" ? undefined : args[0];
+
+      const parsed = typingEventSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: formatZodError(parsed.error) });
+        return;
+      }
+
+      if (!(await enforceRateLimit(socket, "typing_start", ack))) return;
+
+      const user = await store.getUser(socket.id);
+      if (!user) return;
+      if (await store.setTyping(user.roomId, socket.id, user.username)) {
+        io.to(user.roomId).emit(
+          "typing_update",
+          await store.getTypingUsers(user.roomId)
+        );
+      }
+    });
+
+    socket.on("typing_stop", async (...args: unknown[]) => {
+      const ack =
+        typeof args[args.length - 1] === "function"
+          ? (args[args.length - 1] as (res: {
+              ok: boolean;
+              error?: string;
+            }) => void)
+          : undefined;
+      const rawPayload = typeof args[0] === "function" ? undefined : args[0];
+
+      const parsed = typingEventSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: formatZodError(parsed.error) });
+        return;
+      }
+
+      const user = await store.getUser(socket.id);
+      if (!user) return;
+      await clearTypingAndBroadcast(user.roomId, socket.id);
+    });
+
+    socket.on("disconnect", async () => {
+      try {
+        const user = await store.getUser(socket.id);
+        if (!user) return;
+        await store.deleteUser(socket.id);
+        await clearTypingAndBroadcast(user.roomId, socket.id);
+
+        const leaveMsg = await store.pushMessage(user.roomId, {
+          id: makeMessageId(),
+          type: "system",
+          sender: "System",
+          content: `${user.username} left the chat`,
+          roomId: user.roomId,
+          timestamp: new Date().toISOString(),
+        });
+        io.to(user.roomId).emit("new_message", leaveMsg);
+        io.to(user.roomId).emit(
+          "room_users",
+          await store.getUsersInRoom(user.roomId)
+        );
+        scheduleRoomCountsBroadcast();
+      } catch (err) {
+        console.error("> Error during socket disconnect cleanup:", err);
+      }
+    });
+  });
+
+  return { io, store };
+}

@@ -1,0 +1,51 @@
+{
+  "name": "nextjs-realtime-chat",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "tsx src/server/index.ts",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build": "next build && npm run build:server",
+    "start": "node dist/server/index.js --prod",
+    "lint": "next lint",
+    "test": "vitest run",
+    "db:generate": "prisma generate",
+    "db:seed": "prisma db seed",
+    "postinstall": "prisma generate"
+  },
+  "dependencies": {
+    "@auth/prisma-adapter": "^2.11.3",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "@socket.io/redis-adapter": "^8.3.0",
+    "dotenv": "^16.6.1",
+    "ioredis": "^5.11.1",
+    "lucide-react": "^0.469.0",
+    "next": "^15.1.0",
+    "next-auth": "^5.0.0-beta.32",
+    "pg": "^8.23.1",
+    "rate-limiter-flexible": "^7.4.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.1",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.3.7",
+    "@tailwindcss/postcss": "^4.0.0",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^15.1.0",
+    "eslint-config-prettier": "^10.1.9",
+    "prettier": "^3.10.1",
+    "prisma": "^7.10.1",
+    "tailwindcss": "^4.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.7.0",
+    "vitest": "^3.2.7"
+  }
+}

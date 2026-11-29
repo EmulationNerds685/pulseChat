@@ -1,0 +1,14 @@
+node_modules
+.next
+dist
+out
+.git
+.github
+.env
+.env.*
+!.env.example
+tests
+docs
+*.log
+README.md
+CLAUDE.md
