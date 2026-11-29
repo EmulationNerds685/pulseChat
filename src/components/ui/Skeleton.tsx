@@ -11,7 +11,7 @@ export function Skeleton({ className }: SkeletonProps) {
     <div
       aria-hidden="true"
       className={cn(
-        "animate-pulse rounded-control bg-surface-raised/80",
+        "motion-safe:animate-pulse rounded-control bg-surface-raised/80",
         className
       )}
     />

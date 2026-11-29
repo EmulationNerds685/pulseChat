@@ -127,7 +127,7 @@ export default function MessageComposer({
             onClick={handleSend}
             disabled={!connected || !draft.trim()}
             aria-label="Send message"
-            className="h-9 w-9 shrink-0 rounded-xl p-0"
+            className="h-10 w-10 shrink-0 rounded-xl p-0"
           >
             <Send className="h-4 w-4" aria-hidden="true" />
           </IconButton>

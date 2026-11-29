@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { signIn } from "next-auth/react";
-import { ShieldCheck } from "lucide-react";
 import AuthCard from "@/components/AuthCard";
 import { Button } from "@/components/ui";
+import { getAuthErrorInfo } from "@/lib/authErrors";
 
 export const AVATAR_COLORS = [
   "#6366f1", // indigo
@@ -57,33 +57,48 @@ function GoogleIcon() {
   );
 }
 
-interface JoinScreenProps {
+export interface JoinScreenProps {
   error?: string | null;
 }
 
 export default function JoinScreen({ error }: JoinScreenProps) {
   const [loadingProvider, setLoadingProvider] = useState<string | null>(null);
+  const [queryErrorCode, setQueryErrorCode] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("error");
+    if (code) setQueryErrorCode(code);
+  }, []);
 
   const handleSignIn = async (provider: "github" | "google") => {
     setLoadingProvider(provider);
     await signIn(provider, { callbackUrl: "/" });
   };
 
+  const mappedQueryError = queryErrorCode
+    ? getAuthErrorInfo(queryErrorCode)
+    : null;
+  const visibleError = error || mappedQueryError?.description || null;
+
   return (
-    <AuthCard subtitle="Sign in to join real-time rooms">
+    <AuthCard subtitle="Real-time multi-room chat" showPreview>
       <p className="text-sm text-text-secondary mb-6 leading-relaxed">
-        Authenticate with GitHub or Google to access public and private
-        channels, persist your message history, and customize your display name
-        and avatar color.
+        Sign in with GitHub or Google to join real-time rooms, create private
+        channels, and keep your message history.
       </p>
 
-      {error && (
-        <p
+      {visibleError && (
+        <div
           role="alert"
-          className="mb-4 rounded-control bg-danger-soft border border-danger/30 px-3 py-2 text-xs text-danger-text"
+          className="mb-5 rounded-control bg-danger-soft border border-danger/30 px-3.5 py-2.5 text-xs text-danger-text leading-relaxed"
         >
-          {error}
-        </p>
+          {mappedQueryError && !error && (
+            <p className="font-semibold mb-0.5">{mappedQueryError.title}</p>
+          )}
+          <p>{visibleError}</p>
+        </div>
       )}
 
       <div className="space-y-3">
@@ -92,12 +107,12 @@ export default function JoinScreen({ error }: JoinScreenProps) {
           disabled={loadingProvider !== null}
           loading={loadingProvider === "github"}
           onClick={() => handleSignIn("github")}
-          className="w-full rounded-xl"
+          className="w-full min-h-10 rounded-xl"
         >
           {loadingProvider !== "github" && <GitHubIcon />}
           <span>
             {loadingProvider === "github"
-              ? "Redirecting to GitHub…"
+              ? "Redirecting…"
               : "Continue with GitHub"}
           </span>
         </Button>
@@ -107,20 +122,27 @@ export default function JoinScreen({ error }: JoinScreenProps) {
           disabled={loadingProvider !== null}
           loading={loadingProvider === "google"}
           onClick={() => handleSignIn("google")}
-          className="w-full rounded-xl"
+          className="w-full min-h-10 rounded-xl"
         >
           {loadingProvider !== "google" && <GoogleIcon />}
           <span>
             {loadingProvider === "google"
-              ? "Redirecting to Google…"
+              ? "Redirecting…"
               : "Continue with Google"}
           </span>
         </Button>
       </div>
 
-      <div className="mt-6 pt-4 border-t border-border flex items-center gap-2 text-xs text-text-muted">
-        <ShieldCheck className="h-4 w-4 text-success shrink-0" />
-        <span>Secured with database-backed sessions via Auth.js</span>
+      <div className="mt-6 pt-4 border-t border-border text-xs text-text-muted flex items-center justify-between gap-2">
+        <span>Open-source Next.js + Socket.IO chat</span>
+        <a
+          href="https://github.com/EmulationNerds685/pulseChat#readme"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-accent-text hover:text-accent-hover underline underline-offset-2 shrink-0"
+        >
+          README
+        </a>
       </div>
     </AuthCard>
   );

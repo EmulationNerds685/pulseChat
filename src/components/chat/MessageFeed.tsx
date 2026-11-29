@@ -2,22 +2,26 @@
 
 import { useMemo, type RefObject } from "react";
 import { isOwnMessage } from "@/lib/chatUiHelpers";
-import { groupMessages } from "@/lib/messageGrouping";
+import { groupTransformedMessages } from "@/lib/messageGrouping";
+import { transformSystemMessages } from "@/lib/systemMessages";
 import type { ChatMessage } from "@/types/chat";
 import EmptyRoomState from "./EmptyRoomState";
 import MessageItem from "./MessageItem";
-import SystemMessage from "./SystemMessage";
+import SystemMessage, { SystemSummaryPill } from "./SystemMessage";
+import { MessageFeedSkeleton } from "./WorkspaceSkeleton";
 
 export interface MessageFeedProps {
   feedRef: RefObject<HTMLDivElement | null>;
   messagesEndRef: RefObject<HTMLDivElement | null>;
   messages: ChatMessage[];
   currentUserId: string;
+  currentUsername?: string;
   socketId: string | undefined;
   roomName: string;
   isPrivate: boolean;
   hasMoreHistory: boolean;
   loadingMoreHistory: boolean;
+  loadingHistory?: boolean;
   onScroll: () => void;
   onLoadMore: () => void;
 }
@@ -27,15 +31,24 @@ export default function MessageFeed({
   messagesEndRef,
   messages,
   currentUserId,
+  currentUsername,
   socketId,
   roomName,
   isPrivate,
   hasMoreHistory,
   loadingMoreHistory,
+  loadingHistory = false,
   onScroll,
   onLoadMore,
 }: MessageFeedProps) {
-  const entries = useMemo(() => groupMessages(messages), [messages]);
+  const entries = useMemo(() => {
+    const transformed = transformSystemMessages(messages, currentUsername);
+    return groupTransformedMessages(transformed);
+  }, [messages, currentUsername]);
+
+  if (loadingHistory && messages.length === 0) {
+    return <MessageFeedSkeleton />;
+  }
 
   return (
     <div
@@ -83,6 +96,17 @@ export default function MessageFeed({
                   </span>
                   <div className="h-px flex-1 bg-border" />
                 </div>
+              );
+            }
+
+            if (entry.kind === "system-summary") {
+              return (
+                <SystemSummaryPill
+                  key={entry.id}
+                  label={entry.label}
+                  timestamp={entry.timestamp}
+                  items={entry.items}
+                />
               );
             }
 

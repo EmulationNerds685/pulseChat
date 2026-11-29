@@ -38,6 +38,8 @@ export interface ChatWorkspaceProps {
   messages: ChatMessage[];
   hasMoreHistory?: boolean;
   loadingMoreHistory?: boolean;
+  loadingHistory?: boolean;
+  loadingUsers?: boolean;
   onlineUsers: OnlineUser[];
   typingUsers: TypingUser[];
   notice?: string | null;
@@ -78,6 +80,8 @@ export default function ChatWorkspace({
   messages,
   hasMoreHistory = false,
   loadingMoreHistory = false,
+  loadingHistory = false,
+  loadingUsers = false,
   onlineUsers,
   typingUsers,
   notice,
@@ -208,16 +212,18 @@ export default function ChatWorkspace({
           messagesEndRef={messagesEndRef}
           messages={messages}
           currentUserId={currentUserId}
+          currentUsername={username}
           socketId={socketId}
           roomName={roomName}
           isPrivate={isPrivate}
           hasMoreHistory={hasMoreHistory}
           loadingMoreHistory={loadingMoreHistory}
+          loadingHistory={loadingHistory}
           onScroll={handleFeedScroll}
           onLoadMore={handleManualLoadMore}
         />
 
-        <div className="px-4 pb-4 pt-2 shrink-0 relative">
+        <div className="px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] shrink-0 relative">
           <JumpToLatestPill
             count={unreadBelowCount}
             onClick={handleJumpToLatest}
@@ -240,6 +246,7 @@ export default function ChatWorkspace({
         onClose={closeUsersDrawer}
         onlineUsers={onlineUsers}
         socketId={socketId}
+        loadingUsers={loadingUsers}
       />
 
       {/* Modals */}

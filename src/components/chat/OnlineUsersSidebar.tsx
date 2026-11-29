@@ -3,17 +3,20 @@
 import { Users, X } from "lucide-react";
 import { Avatar, Drawer, IconButton } from "@/components/ui";
 import type { OnlineUser } from "@/types/chat";
+import { OnlineUsersSkeleton } from "./WorkspaceSkeleton";
 
 interface OnlineUsersSidebarProps {
   open: boolean;
   onClose: () => void;
   onlineUsers: OnlineUser[];
   socketId: string | undefined;
+  loadingUsers?: boolean;
 }
 
 function OnlineUsersContent({
   onlineUsers,
   socketId,
+  loadingUsers = false,
   onClose,
   showCloseButton,
 }: Omit<OnlineUsersSidebarProps, "open"> & { showCloseButton: boolean }) {
@@ -35,34 +38,38 @@ function OnlineUsersContent({
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3 space-y-1">
-        {onlineUsers.map((u) => {
-          const isSelf = u.id === socketId;
-          return (
-            <div
-              key={u.id}
-              className="flex items-center gap-2.5 rounded-control px-2 py-1.5 hover:bg-surface-raised/60 transition duration-fast"
-            >
-              <Avatar
-                name={u.username}
-                color={u.avatarColor}
-                image={u.avatarImage}
-                avatarMode={u.avatarMode}
-                size="sm"
-                status="online"
-              />
-              <span className="text-sm text-text truncate">
-                {u.username}
-                {isSelf && (
-                  <span className="ml-1.5 text-2xs font-mono text-text-muted">
-                    (you)
-                  </span>
-                )}
-              </span>
-            </div>
-          );
-        })}
-      </div>
+      {loadingUsers && onlineUsers.length === 0 ? (
+        <OnlineUsersSkeleton />
+      ) : (
+        <div className="flex-1 overflow-y-auto p-3 space-y-1">
+          {onlineUsers.map((u) => {
+            const isSelf = u.id === socketId;
+            return (
+              <div
+                key={u.id}
+                className="flex items-center gap-2.5 rounded-control px-2 py-1.5 hover:bg-surface-raised/60 transition duration-fast"
+              >
+                <Avatar
+                  name={u.username}
+                  color={u.avatarColor}
+                  image={u.avatarImage}
+                  avatarMode={u.avatarMode}
+                  size="sm"
+                  status="online"
+                />
+                <span className="text-sm text-text truncate">
+                  {u.username}
+                  {isSelf && (
+                    <span className="ml-1.5 text-2xs font-mono text-text-muted">
+                      (you)
+                    </span>
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </>
   );
 }
@@ -72,6 +79,7 @@ export default function OnlineUsersSidebar({
   onClose,
   onlineUsers,
   socketId,
+  loadingUsers = false,
 }: OnlineUsersSidebarProps) {
   return (
     <>
@@ -83,6 +91,7 @@ export default function OnlineUsersSidebar({
         <OnlineUsersContent
           onlineUsers={onlineUsers}
           socketId={socketId}
+          loadingUsers={loadingUsers}
           onClose={onClose}
           showCloseButton={false}
         />
@@ -99,6 +108,7 @@ export default function OnlineUsersSidebar({
         <OnlineUsersContent
           onlineUsers={onlineUsers}
           socketId={socketId}
+          loadingUsers={loadingUsers}
           onClose={onClose}
           showCloseButton={true}
         />

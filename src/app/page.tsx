@@ -7,6 +7,7 @@ import { getSocket } from "@/lib/socket";
 import { rejoinOnReconnect } from "@/lib/chatActions";
 import JoinScreen from "@/components/JoinScreen";
 import ChatWorkspace from "@/components/chat/ChatWorkspace";
+import WorkspaceSkeleton from "@/components/chat/WorkspaceSkeleton";
 import type {
   AvatarMode,
   ChatMessage,
@@ -36,6 +37,8 @@ export default function HomePage() {
     null
   );
   const [loadingMoreHistory, setLoadingMoreHistory] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(true);
+  const [loadingUsers, setLoadingUsers] = useState(true);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [typingUsers, setTypingUsers] = useState<TypingUser[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -131,6 +134,7 @@ export default function HomePage() {
         setHasMoreHistory(hasMore);
         setNextHistoryCursor(nextCursor);
         setLoadingMoreHistory(false);
+        setLoadingHistory(false);
       }
     };
 
@@ -142,6 +146,7 @@ export default function HomePage() {
 
     const onRoomUsers = (list: OnlineUser[]) => {
       setOnlineUsers(list);
+      setLoadingUsers(false);
     };
 
     const onTypingUpdate = (list: TypingUser[]) => {
@@ -204,11 +209,13 @@ export default function HomePage() {
     setHasMoreHistory(false);
     setNextHistoryCursor(null);
     setLoadingMoreHistory(false);
+    setLoadingHistory(true);
     setTypingUsers([]);
   }, []);
 
   const onRoomRevert = useCallback((prevId: string) => {
     setCurrentRoomId(prevId);
+    setLoadingHistory(false);
   }, []);
 
   const {
@@ -313,11 +320,7 @@ export default function HomePage() {
   }, []);
 
   if (status === "loading") {
-    return (
-      <div className="min-h-dvh flex items-center justify-center bg-canvas text-text-muted text-sm">
-        Loading session…
-      </div>
-    );
+    return <WorkspaceSkeleton />;
   }
 
   if (status !== "authenticated" || !currentUser?.id) {
@@ -338,6 +341,8 @@ export default function HomePage() {
       messages={messages}
       hasMoreHistory={hasMoreHistory}
       loadingMoreHistory={loadingMoreHistory}
+      loadingHistory={loadingHistory}
+      loadingUsers={loadingUsers}
       onlineUsers={onlineUsers}
       typingUsers={typingUsers}
       notice={notice}

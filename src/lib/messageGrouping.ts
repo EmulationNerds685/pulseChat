@@ -1,22 +1,30 @@
 import type { ChatMessage } from "@/types/chat";
 import { MESSAGE_GROUP_WINDOW_MS } from "@/types/constants";
+import type { TransformedFeedItem } from "./systemMessages";
 
 export type FeedEntry =
   | {
-      kind: "date";
-      key: string;
-      label: string;
-    }
+    kind: "date";
+    key: string;
+    label: string;
+  }
   | {
-      kind: "system";
-      message: ChatMessage;
-    }
+    kind: "system";
+    message: ChatMessage;
+  }
   | {
-      kind: "message";
-      message: ChatMessage;
-      isFirstInGroup: boolean;
-      isLastInGroup: boolean;
-    };
+    kind: "system-summary";
+    id: string;
+    label: string;
+    timestamp: string;
+    items: ChatMessage[];
+  }
+  | {
+    kind: "message";
+    message: ChatMessage;
+    isFirstInGroup: boolean;
+    isLastInGroup: boolean;
+  };
 
 function getLocalDayKey(date: Date): string {
   const year = date.getFullYear();
@@ -81,8 +89,8 @@ function getSenderGroupKey(msg: ChatMessage): string | null {
   return null;
 }
 
-export function groupMessages(
-  messages: ChatMessage[],
+export function groupTransformedMessages(
+  items: TransformedFeedItem[],
   now: Date = new Date(),
   locale?: string
 ): FeedEntry[] {
@@ -92,8 +100,10 @@ export function groupMessages(
   let lastSenderKey: string | null = null;
   let lastTimestampMs: number | null = null;
 
-  for (const msg of messages) {
-    const date = new Date(msg.timestamp);
+  for (const item of items) {
+    const timestamp =
+      item.kind === "system-summary" ? item.timestamp : item.message.timestamp;
+    const date = new Date(timestamp);
     const hasValidDate = !Number.isNaN(date.getTime());
     const dayKey = hasValidDate ? getLocalDayKey(date) : null;
 
@@ -108,6 +118,16 @@ export function groupMessages(
       lastSenderKey = null;
       lastTimestampMs = null;
     }
+
+    if (item.kind === "system-summary") {
+      entries.push(item);
+      lastMessageEntry = null;
+      lastSenderKey = null;
+      lastTimestampMs = null;
+      continue;
+    }
+
+    const msg = item.message;
 
     if (msg.type === "system") {
       entries.push({ kind: "system", message: msg });
@@ -155,4 +175,16 @@ export function groupMessages(
   }
 
   return entries;
+}
+
+export function groupMessages(
+  messages: ChatMessage[],
+  now: Date = new Date(),
+  locale?: string
+): FeedEntry[] {
+  return groupTransformedMessages(
+    messages.map((message) => ({ kind: "message", message })),
+    now,
+    locale
+  );
 }

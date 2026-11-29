@@ -95,10 +95,10 @@ export function Drawer({
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          "h-full bg-surface flex flex-col shadow-2xl focus:outline-none",
+          "h-full bg-surface flex flex-col shadow-2xl focus:outline-none pb-[env(safe-area-inset-bottom)]",
           side === "left"
-            ? "w-64 border-r border-border"
-            : "w-60 border-l border-border",
+            ? "w-64 max-w-[85vw] border-r border-border pl-[env(safe-area-inset-left)]"
+            : "w-60 max-w-[85vw] border-l border-border pr-[env(safe-area-inset-right)]",
           className
         )}
       >

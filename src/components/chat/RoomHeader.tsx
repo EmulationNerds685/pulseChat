@@ -80,7 +80,7 @@ export default function RoomHeader({
       <div className="flex items-center gap-2 sm:gap-3 min-w-0">
         <IconButton
           onClick={onOpenRoomsDrawer}
-          className="lg:hidden shrink-0"
+          className="lg:hidden shrink-0 min-h-10 min-w-10"
           aria-label="Open channels"
         >
           <Menu className="h-5 w-5" aria-hidden="true" />
@@ -145,6 +145,7 @@ export default function RoomHeader({
               aria-label="Room actions"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
+              className="min-h-10 min-w-10"
             >
               <MoreVertical className="h-4 w-4" aria-hidden="true" />
             </IconButton>
@@ -192,7 +193,7 @@ export default function RoomHeader({
           type="button"
           onClick={onToggleUsersDrawer}
           aria-label={`Show online users, ${onlineCount} online`}
-          className="flex items-center gap-1.5 rounded-control border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-border-strong hover:text-text transition duration-fast cursor-pointer xl:hidden"
+          className="min-h-10 flex items-center gap-1.5 rounded-control border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-border-strong hover:text-text transition duration-fast cursor-pointer xl:hidden"
         >
           <Users className="h-3.5 w-3.5 text-success" aria-hidden="true" />
           <span className="font-mono tabular-nums">{onlineCount}</span>
