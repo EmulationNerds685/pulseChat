@@ -247,6 +247,7 @@ export class PrismaChatStateStore implements ChatStateStore {
       senderId: msg.senderId,
       userId: saved.userId ?? undefined,
       avatarColor: saved.senderAvatarColor ?? undefined,
+      avatarImage: msg.avatarImage ?? null,
       content: saved.content,
       roomId,
       timestamp: saved.createdAt.toISOString(),
@@ -288,6 +289,11 @@ export class PrismaChatStateStore implements ChatStateStore {
         senderAvatarColor: true,
         content: true,
         createdAt: true,
+        user: {
+          select: {
+            image: true,
+          },
+        },
       },
     });
 
@@ -301,6 +307,7 @@ export class PrismaChatStateStore implements ChatStateStore {
       sender: row.senderName,
       userId: row.userId ?? undefined,
       avatarColor: row.senderAvatarColor ?? undefined,
+      avatarImage: row.user?.image ?? null,
       content: row.content,
       roomId,
       timestamp: row.createdAt.toISOString(),

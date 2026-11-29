@@ -399,6 +399,7 @@ export default function HomePage() {
       currentUserId={currentUser.id}
       username={username}
       avatarColor={avatarColor}
+      avatarImage={currentUser.image ?? null}
       socketId={socketId}
       connected={connected}
       currentRoomId={currentRoomId}

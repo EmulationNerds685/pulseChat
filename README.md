@@ -21,11 +21,16 @@ A real-time, multi-room web chat application built with **Next.js 15 (App Router
 
 2. **Configure environment variables:**
 
-   Copy `.env.example` to `.env` (or fill in the existing `.env`) with your Neon PostgreSQL connection strings:
+   Copy `.env.example` to `.env` (or fill in the existing `.env`) with your Neon PostgreSQL and OAuth credentials:
    - `DATABASE_URL` — Neon **pooled** connection string (used at runtime via `@prisma/adapter-pg`)
    - `DIRECT_URL` — Neon **direct** (unpooled) connection string (used by Prisma CLI for migrations via `prisma.config.ts`)
    - `DATABASE_URL_TEST` — Optional separate Neon branch for Prisma integration tests
    - `ALLOWED_ORIGINS` — Comma-separated allowed CORS origins (required in production; fails closed if unset)
+   - `AUTH_SECRET` — Random secret generated via `npx auth secret`
+   - `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET` — GitHub OAuth App credentials (callback URL: `<origin>/api/auth/callback/github`)
+   - `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` — Google OAuth 2.0 credentials from Google Cloud Console (authorized redirect URI: `<origin>/api/auth/callback/google`)
+
+   > **Account linking note:** By default (`allowDangerousEmailAccountLinking: false`), if you sign in with GitHub and later attempt to sign in with Google using the same email address, Auth.js blocks the sign-in (`OAuthAccountNotLinked`) and displays a clear notice on `/auth/error` prompting you to use your original provider.
 
 3. **Generate Prisma Client, apply migrations, and seed default rooms:**
 

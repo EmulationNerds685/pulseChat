@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import Image from "next/image";
 import {
   Hash,
   Lock,
@@ -29,6 +30,7 @@ interface ChatWorkspaceProps {
   currentUserId: string;
   username: string;
   avatarColor: string;
+  avatarImage?: string | null;
   socketId: string | undefined;
   connected: boolean;
   currentRoomId: string;
@@ -80,10 +82,47 @@ function formatTime(iso: string) {
   }
 }
 
+function UserAvatar({
+  name,
+  color,
+  image,
+  size = 32,
+  textClass = "text-xs",
+}: {
+  name: string;
+  color: string;
+  image?: string | null;
+  size?: number;
+  textClass?: string;
+}) {
+  if (image) {
+    return (
+      <Image
+        src={image}
+        alt={name}
+        width={size}
+        height={size}
+        className="rounded-full object-cover shrink-0 shadow-sm"
+        style={{ width: size, height: size }}
+      />
+    );
+  }
+  return (
+    <div
+      className={`rounded-full shrink-0 flex items-center justify-center ${textClass} font-bold text-white shadow-sm`}
+      style={{ backgroundColor: color, width: size, height: size }}
+      title={name}
+    >
+      {getInitials(name)}
+    </div>
+  );
+}
+
 export default function ChatWorkspace({
   currentUserId,
   username,
   avatarColor,
+  avatarImage,
   socketId,
   connected,
   currentRoomId,
@@ -446,8 +485,8 @@ export default function ChatWorkspace({
                       setShowRoomsDrawer(false);
                     }}
                     className={`w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-sm transition cursor-pointer ${isActive
-                        ? "bg-indigo-600/20 text-indigo-200 font-medium"
-                        : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
+                      ? "bg-indigo-600/20 text-indigo-200 font-medium"
+                      : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
                       }`}
                   >
                     <span className="flex items-center gap-2 truncate">
@@ -467,8 +506,8 @@ export default function ChatWorkspace({
                     {room.userCount > 0 && (
                       <span
                         className={`text-xs rounded-full px-1.5 py-0.5 ${isActive
-                            ? "bg-indigo-500/30 text-indigo-200"
-                            : "bg-zinc-800 text-zinc-400"
+                          ? "bg-indigo-500/30 text-indigo-200"
+                          : "bg-zinc-800 text-zinc-400"
                           }`}
                       >
                         {room.userCount}
@@ -485,12 +524,12 @@ export default function ChatWorkspace({
         <div className="p-3 border-t border-zinc-800/80 bg-zinc-900/90 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="relative shrink-0">
-              <div
-                className="h-8 w-8 rounded-full flex items-center justify-center text-xs font-bold text-white"
-                style={{ backgroundColor: avatarColor }}
-              >
-                {getInitials(username)}
-              </div>
+              <UserAvatar
+                name={username}
+                color={avatarColor}
+                image={avatarImage}
+                size={32}
+              />
               <span
                 className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-zinc-900 ${connected ? "bg-emerald-500" : "bg-amber-500"
                   }`}
@@ -567,8 +606,8 @@ export default function ChatWorkspace({
                   onClick={() => setProfileColor(color)}
                   aria-label={`Select color ${color}`}
                   className={`h-5 w-5 rounded-full transition-transform cursor-pointer ${profileColor === color
-                      ? "scale-110 ring-2 ring-white ring-offset-1 ring-offset-zinc-950"
-                      : "opacity-75 hover:opacity-100"
+                    ? "scale-110 ring-2 ring-white ring-offset-1 ring-offset-zinc-950"
+                    : "opacity-75 hover:opacity-100"
                     }`}
                   style={{ backgroundColor: color }}
                 />
@@ -811,13 +850,12 @@ export default function ChatWorkspace({
                   className={`flex items-end gap-2.5 ${isMe ? "flex-row-reverse" : "flex-row"
                     }`}
                 >
-                  <div
-                    className="h-8 w-8 rounded-full shrink-0 flex items-center justify-center text-xs font-bold text-white shadow-sm"
-                    style={{ backgroundColor: msg.avatarColor || "#6366f1" }}
-                    title={msg.sender}
-                  >
-                    {getInitials(msg.sender)}
-                  </div>
+                  <UserAvatar
+                    name={msg.sender}
+                    color={msg.avatarColor || "#6366f1"}
+                    image={msg.avatarImage}
+                    size={32}
+                  />
 
                   <div
                     className={`flex flex-col max-w-[75%] sm:max-w-[65%] ${isMe ? "items-end" : "items-start"
@@ -836,8 +874,8 @@ export default function ChatWorkspace({
                     </div>
                     <div
                       className={`rounded-2xl px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words ${isMe
-                          ? "bg-indigo-600 text-white rounded-br-sm"
-                          : "bg-zinc-900 border border-zinc-800/90 text-zinc-100 rounded-bl-sm"
+                        ? "bg-indigo-600 text-white rounded-br-sm"
+                        : "bg-zinc-900 border border-zinc-800/90 text-zinc-100 rounded-bl-sm"
                         }`}
                     >
                       {msg.content}
@@ -922,12 +960,13 @@ export default function ChatWorkspace({
                 className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-zinc-800/50 transition"
               >
                 <div className="relative shrink-0">
-                  <div
-                    className="h-7 w-7 rounded-full flex items-center justify-center text-[11px] font-bold text-white"
-                    style={{ backgroundColor: u.avatarColor }}
-                  >
-                    {getInitials(u.username)}
-                  </div>
+                  <UserAvatar
+                    name={u.username}
+                    color={u.avatarColor}
+                    image={u.avatarImage}
+                    size={28}
+                    textClass="text-[11px]"
+                  />
                   <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-zinc-900" />
                 </div>
                 <span className="text-sm text-zinc-200 truncate">

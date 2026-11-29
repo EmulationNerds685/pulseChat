@@ -24,6 +24,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => ({
   session: {
     strategy: "database",
   },
+  pages: {
+    signIn: "/",
+    error: "/auth/error",
+  },
   providers: [GitHub, Google],
   callbacks: {
     session({ session, user }) {

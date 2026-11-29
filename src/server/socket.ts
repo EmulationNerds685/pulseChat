@@ -260,6 +260,7 @@ export function attachChatSocketServer(
           userId: authUser.id,
           username: authUser.username,
           avatarColor: authUser.avatarColor,
+          avatarImage: authUser.image ?? null,
           roomId: targetRoomId,
         };
         await store.setUser(userRecord);
@@ -471,6 +472,7 @@ export function attachChatSocketServer(
           senderId: socket.id,
           userId: authUser.id,
           avatarColor: user.avatarColor,
+          avatarImage: user.avatarImage ?? authUser.image ?? null,
           content: parsed.data.content,
           roomId: user.roomId,
           timestamp: new Date().toISOString(),

@@ -43,6 +43,7 @@ export class InMemoryPresenceStore implements ChatPresenceStore {
           userId: u.userId,
           username: u.username,
           avatarColor: u.avatarColor,
+          avatarImage: u.avatarImage ?? null,
         });
       }
     }
@@ -193,6 +194,7 @@ export class RedisPresenceStore implements ChatPresenceStore {
             userId: u.userId,
             username: u.username,
             avatarColor: u.avatarColor,
+            avatarImage: u.avatarImage ?? null,
           });
         } else {
           staleIds.push(socketIds[i]);

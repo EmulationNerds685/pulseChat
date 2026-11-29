@@ -25,6 +25,7 @@ export interface ChatMessage {
   senderId?: string;
   userId?: string;
   avatarColor?: string;
+  avatarImage?: string | null;
   content: string;
   roomId: string;
   timestamp: string;
@@ -44,6 +45,7 @@ export interface OnlineUser {
   userId: string;
   username: string;
   avatarColor: string;
+  avatarImage?: string | null;
 }
 
 export interface TypingUser {
