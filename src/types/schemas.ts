@@ -1,10 +1,19 @@
 import { z } from "zod";
+import {
+  MAX_MESSAGE_LENGTH,
+  MAX_ROOM_DESCRIPTION_LENGTH,
+  MAX_ROOM_NAME_LENGTH,
+  MAX_USERNAME_LENGTH,
+} from "./constants";
 
 const roomSlugSchema = z
   .string({ required_error: "Room ID is required." })
   .trim()
   .min(1, "Room ID is required.")
-  .max(24, "Room ID must be at most 24 characters.")
+  .max(
+    MAX_ROOM_NAME_LENGTH,
+    `Room ID must be at most ${MAX_ROOM_NAME_LENGTH} characters.`
+  )
   .regex(/^[a-z0-9-_]+$/, "Room ID contains invalid characters.");
 
 export const hexColorSchema = z
@@ -20,11 +29,17 @@ export const createRoomSchema = z.object({
     .string({ required_error: "Enter a valid room name." })
     .trim()
     .min(1, "Enter a valid room name.")
-    .max(24, "Room name must be at most 24 characters."),
+    .max(
+      MAX_ROOM_NAME_LENGTH,
+      `Room name must be at most ${MAX_ROOM_NAME_LENGTH} characters.`
+    ),
   description: z
     .string()
     .trim()
-    .max(80, "Description must be at most 80 characters.")
+    .max(
+      MAX_ROOM_DESCRIPTION_LENGTH,
+      `Description must be at most ${MAX_ROOM_DESCRIPTION_LENGTH} characters.`
+    )
     .optional(),
   isPrivate: z.boolean().optional(),
 });
@@ -35,12 +50,18 @@ export const editRoomSchema = z.object({
     .string()
     .trim()
     .min(1, "Room name cannot be empty.")
-    .max(24, "Room name must be at most 24 characters.")
+    .max(
+      MAX_ROOM_NAME_LENGTH,
+      `Room name must be at most ${MAX_ROOM_NAME_LENGTH} characters.`
+    )
     .optional(),
   description: z
     .string()
     .trim()
-    .max(80, "Description must be at most 80 characters.")
+    .max(
+      MAX_ROOM_DESCRIPTION_LENGTH,
+      `Description must be at most ${MAX_ROOM_DESCRIPTION_LENGTH} characters.`
+    )
     .optional(),
   isPrivate: z.boolean().optional(),
 });
@@ -54,7 +75,10 @@ export const sendMessageSchema = z.object({
     .string({ required_error: "Message cannot be empty." })
     .trim()
     .min(1, "Message cannot be empty.")
-    .max(2000, "Message must be at most 2000 characters."),
+    .max(
+      MAX_MESSAGE_LENGTH,
+      `Message must be at most ${MAX_MESSAGE_LENGTH} characters.`
+    ),
 });
 
 export const loadMoreHistorySchema = z.object({
@@ -72,7 +96,10 @@ export const updateProfileSchema = z.object({
     .string({ required_error: "Display name is required." })
     .trim()
     .min(1, "Display name is required.")
-    .max(24, "Display name must be at most 24 characters."),
+    .max(
+      MAX_USERNAME_LENGTH,
+      `Display name must be at most ${MAX_USERNAME_LENGTH} characters.`
+    ),
   avatarColor: hexColorSchema,
 });
 

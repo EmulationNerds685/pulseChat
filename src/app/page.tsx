@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
+import { useRoomActions } from "@/hooks/useRoomActions";
 import { getSocket } from "@/lib/socket";
-import { rejoinOnReconnect, switchRoomWithAck } from "@/lib/chatActions";
+import { rejoinOnReconnect } from "@/lib/chatActions";
 import JoinScreen from "@/components/JoinScreen";
-import ChatWorkspace from "@/components/ChatWorkspace";
+import ChatWorkspace from "@/components/chat/ChatWorkspace";
 import type {
   ChatMessage,
   OnlineUser,
@@ -15,13 +16,11 @@ import type {
   TypingUser,
 } from "@/types/chat";
 import {
-  createRoomSchema,
-  deleteRoomSchema,
-  editRoomSchema,
   formatZodError,
   sendMessageSchema,
   updateProfileSchema,
 } from "@/types/schemas";
+import { PROFILE_RECONNECT_DELAY_MS } from "@/types/constants";
 
 export default function HomePage() {
   const { data: session, status, update: updateSession } = useSession();
@@ -198,106 +197,31 @@ export default function HomePage() {
     };
   }, [status, session?.user?.id]);
 
-  const handleSwitchRoom = useCallback(
-    (roomId: string) => {
-      if (roomId === currentRoomId) return;
-      const socket = getSocket();
-      const previousRoomId = currentRoomId;
-      setNotice(null);
-      switchRoomWithAck({
-        socket,
-        previousRoomId,
-        targetRoomId: roomId,
-        onOptimisticSwitch: (targetId) => {
-          currentRoomRef.current = targetId;
-          setCurrentRoomId(targetId);
-          setMessages([]);
-          setHasMoreHistory(false);
-          setNextHistoryCursor(null);
-          setLoadingMoreHistory(false);
-          setTypingUsers([]);
-        },
-        onRevert: (prevId) => {
-          currentRoomRef.current = prevId;
-          setCurrentRoomId(prevId);
-        },
-        onError: (msg) => {
-          setNotice(msg);
-        },
-      });
-    },
-    [currentRoomId]
-  );
+  const onRoomOptimisticSwitch = useCallback((targetId: string) => {
+    setCurrentRoomId(targetId);
+    setMessages([]);
+    setHasMoreHistory(false);
+    setNextHistoryCursor(null);
+    setLoadingMoreHistory(false);
+    setTypingUsers([]);
+  }, []);
 
-  const handleCreateRoom = useCallback(
-    (
-      name: string,
-      description: string,
-      isPrivate: boolean
-    ): Promise<string | null> => {
-      const parsed = createRoomSchema.safeParse({
-        name,
-        description,
-        isPrivate,
-      });
-      if (!parsed.success) {
-        return Promise.resolve(formatZodError(parsed.error));
-      }
-      return new Promise((resolve) => {
-        const socket = getSocket();
-        socket.emit("create_room", parsed.data, (res) => {
-          if (res?.ok && res.room) {
-            handleSwitchRoom(res.room.id);
-            resolve(null);
-          } else {
-            resolve(res?.error || "Could not create room.");
-          }
-        });
-      });
-    },
-    [handleSwitchRoom]
-  );
+  const onRoomRevert = useCallback((prevId: string) => {
+    setCurrentRoomId(prevId);
+  }, []);
 
-  const handleEditRoom = useCallback(
-    (
-      roomId: string,
-      updates: { name?: string; description?: string; isPrivate?: boolean }
-    ): Promise<string | null> => {
-      const parsed = editRoomSchema.safeParse({ roomId, ...updates });
-      if (!parsed.success) {
-        return Promise.resolve(formatZodError(parsed.error));
-      }
-      return new Promise((resolve) => {
-        getSocket().emit("edit_room", parsed.data, (res) => {
-          if (res?.ok) {
-            resolve(null);
-          } else {
-            resolve(res?.error || "Could not update room.");
-          }
-        });
-      });
-    },
-    []
-  );
-
-  const handleDeleteRoom = useCallback(
-    (roomId: string): Promise<string | null> => {
-      const parsed = deleteRoomSchema.safeParse({ roomId });
-      if (!parsed.success) {
-        return Promise.resolve(formatZodError(parsed.error));
-      }
-      return new Promise((resolve) => {
-        getSocket().emit("delete_room", parsed.data, (res) => {
-          if (res?.ok) {
-            resolve(null);
-          } else {
-            resolve(res?.error || "Could not delete room.");
-          }
-        });
-      });
-    },
-    []
-  );
+  const {
+    handleSwitchRoom,
+    handleCreateRoom,
+    handleEditRoom,
+    handleDeleteRoom,
+  } = useRoomActions({
+    currentRoomId,
+    currentRoomRef,
+    onRoomOptimisticSwitch,
+    onRoomRevert,
+    onNotice: setNotice,
+  });
 
   const handleUpdateProfile = useCallback(
     async (name: string, color: string): Promise<string | null> => {
@@ -323,7 +247,7 @@ export default function HomePage() {
       // Reconnect socket so handshake refreshes socket.data.user
       const socket = getSocket();
       socket.disconnect();
-      setTimeout(() => socket.connect(), 100);
+      setTimeout(() => socket.connect(), PROFILE_RECONNECT_DELAY_MS);
       return null;
     },
     [updateSession]
@@ -384,7 +308,7 @@ export default function HomePage() {
 
   if (status === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-zinc-950 text-zinc-400 text-sm">
+      <div className="min-h-dvh flex items-center justify-center bg-canvas text-text-muted text-sm">
         Loading session…
       </div>
     );

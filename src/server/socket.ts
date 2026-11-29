@@ -9,6 +9,7 @@ import type {
   SocketData,
   UserRecord,
 } from "../types/chat";
+import { MAX_ROOM_NAME_LENGTH } from "../types/constants";
 import {
   createRoomSchema,
   deleteRoomSchema,
@@ -326,7 +327,7 @@ export function attachChatSocketServer(
           .toLowerCase()
           .replace(/[^a-z0-9-_ ]/g, "")
           .replace(/\s+/g, "-")
-          .slice(0, 24);
+          .slice(0, MAX_ROOM_NAME_LENGTH);
 
         if (!slug) {
           ack?.({ ok: false, error: "Enter a valid room name." });

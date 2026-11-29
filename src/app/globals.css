@@ -1,5 +1,92 @@
 @import "tailwindcss";
 
+:root {
+  /* Surfaces */
+  --surface-canvas: #09090b;
+  --surface-base: #18181b;
+  --surface-raised: #27272a;
+  --surface-overlay: rgb(0 0 0 / 0.6);
+
+  /* Borders */
+  --border-default: #27272a;
+  --border-strong: #3f3f46;
+
+  /* Text (all >= 4.5:1 on both canvas and surface) */
+  --text-primary: #f4f4f5;
+  --text-secondary: #c4c4cc;
+  --text-muted: #94949e;
+
+  /* Brand / Accent */
+  --accent-base: #4f46e5;
+  --accent-hover: #6366f1;
+  --accent-text: #818cf8;
+  --accent-soft: rgb(79 70 229 / 0.2);
+  --accent-on: #ffffff;
+
+  /* Status */
+  --status-success: #10b981;
+  --status-success-soft: rgb(16 185 129 / 0.14);
+  --status-warning: #f59e0b;
+  --status-warning-text: #fde68a;
+  --status-warning-soft: rgb(245 158 11 / 0.12);
+  --status-danger: #e11d48;
+  --status-danger-hover: #f43f5e;
+  --status-danger-text: #fda4af;
+  --status-danger-soft: rgb(244 63 94 / 0.12);
+
+  /* Radii */
+  --radius-control: 0.5rem;
+  --radius-card: 1rem;
+  --radius-bubble: 1rem;
+
+  /* Motion */
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+}
+
+@theme inline {
+  --color-canvas: var(--surface-canvas);
+  --color-surface: var(--surface-base);
+  --color-surface-raised: var(--surface-raised);
+  --color-overlay: var(--surface-overlay);
+
+  --color-border: var(--border-default);
+  --color-border-strong: var(--border-strong);
+
+  --color-text: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+
+  --color-accent: var(--accent-base);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-text: var(--accent-text);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--accent-on);
+
+  --color-success: var(--status-success);
+  --color-success-soft: var(--status-success-soft);
+  --color-warning: var(--status-warning);
+  --color-warning-text: var(--status-warning-text);
+  --color-warning-soft: var(--status-warning-soft);
+  --color-danger: var(--status-danger);
+  --color-danger-hover: var(--status-danger-hover);
+  --color-danger-text: var(--status-danger-text);
+  --color-danger-soft: var(--status-danger-soft);
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+
+  --radius-control: var(--radius-control);
+  --radius-card: var(--radius-card);
+  --radius-bubble: var(--radius-bubble);
+
+  --duration-fast: var(--duration-fast);
+  --duration-base: var(--duration-base);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -9,6 +96,25 @@ body {
   height: 100%;
   margin: 0;
   padding: 0;
+}
+
+/* Consistent keyboard focus ring across all interactive elements */
+:is(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-hover);
+  outline-offset: 2px;
+}
+
+/* Respect user reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Custom subtle scrollbars */
@@ -22,10 +128,10 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(113, 113, 122, 0.35);
+  background: rgba(148, 148, 158, 0.35);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(113, 113, 122, 0.6);
+  background: rgba(148, 148, 158, 0.6);
 }
