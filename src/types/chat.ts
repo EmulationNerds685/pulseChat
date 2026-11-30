@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type {
+  confirmUploadSchema,
   createRoomSchema,
   deleteMessageSchema,
   deleteRoomSchema,
@@ -9,6 +10,7 @@ import type {
   loadMoreHistorySchema,
   markAllReadSchema,
   markReadSchema,
+  requestUploadSchema,
   roomMembersSchema,
   sendMessageSchema,
   toggleReactionSchema,
@@ -42,6 +44,20 @@ export interface MessageReplyPreview {
   deleted?: boolean;
 }
 
+export interface MessageAttachment {
+  id: string;
+  url: string;
+  fileName: string;
+  width: number | null;
+  height: number | null;
+  mime: string;
+  size: number;
+}
+
+export interface ServerConfigPayload {
+  uploadsEnabled: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   type: "message" | "system";
@@ -59,6 +75,7 @@ export interface ChatMessage {
   replyToId?: string | null;
   replyTo?: MessageReplyPreview | null;
   reactions?: ReactionSummary[];
+  attachments?: MessageAttachment[];
   content: string;
   roomId: string;
   timestamp: string;
@@ -268,6 +285,24 @@ export interface ReactionUpdatePayload {
   reacted: boolean;
 }
 
+export type RequestUploadPayload = z.input<typeof requestUploadSchema>;
+
+export interface RequestUploadAck {
+  ok: boolean;
+  attachmentId?: string;
+  uploadUrl?: string;
+  expiresAt?: string;
+  error?: string;
+}
+
+export type ConfirmUploadPayload = z.input<typeof confirmUploadSchema>;
+
+export interface ConfirmUploadAck {
+  ok: boolean;
+  attachment?: MessageAttachment;
+  error?: string;
+}
+
 export type UpdateProfilePayload = z.input<typeof updateProfileSchema>;
 
 export type RateLimitedEvent =
@@ -275,6 +310,8 @@ export type RateLimitedEvent =
   | "edit_message"
   | "delete_message"
   | "toggle_reaction"
+  | "request_upload"
+  | "confirm_upload"
   | "create_room"
   | "edit_room"
   | "delete_room"
@@ -292,6 +329,7 @@ export interface RateLimitedPayload {
 }
 
 export interface ServerToClientEvents {
+  server_config: (payload: ServerConfigPayload) => void;
   rooms_list: (rooms: RoomSummary[]) => void;
   room_counts: (counts: RoomCounts) => void;
   room_history: (payload: RoomHistoryPayload) => void;
@@ -340,6 +378,14 @@ export interface ClientToServerEvents {
   toggle_reaction: (
     payload: ToggleReactionPayload,
     ack?: (res: ToggleReactionAck) => void
+  ) => void;
+  request_upload: (
+    payload: RequestUploadPayload,
+    ack?: (res: RequestUploadAck) => void
+  ) => void;
+  confirm_upload: (
+    payload: ConfirmUploadPayload,
+    ack?: (res: ConfirmUploadAck) => void
   ) => void;
   load_more_history: (
     payload: LoadMoreHistoryPayload,

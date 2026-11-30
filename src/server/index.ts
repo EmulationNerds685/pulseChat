@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { createServer } from "node:http";
 import next from "next";
+import { startAttachmentCleanupTimer } from "./attachmentCleanup";
 import {
   createPrismaSocketAuthenticator,
   type SocketAuthenticator,
@@ -12,6 +13,7 @@ import {
   type ChatPresenceStore,
 } from "./presence";
 import { PrismaChatStateStore } from "./prismaState";
+import { createR2StorageFromEnv } from "./r2";
 import {
   InMemoryChatRateLimiter,
   RedisChatRateLimiter,
@@ -85,6 +87,17 @@ app.prepare().then(() => {
 
   const { store, authenticateSocket, rateLimiter, redis, checkDb } =
     createBackendServices();
+  const attachmentStorage = createR2StorageFromEnv();
+  if (attachmentStorage) {
+    console.log("> Cloudflare R2 image uploads enabled.");
+  }
+  const stopAttachmentCleanup = attachmentStorage
+    ? startAttachmentCleanupTimer({
+        store,
+        storage: attachmentStorage,
+        redis: redis?.client,
+      })
+    : null;
 
   const httpServer = createServer((req, res) => {
     const pathname = req.url?.split("?")[0];
@@ -124,6 +137,7 @@ app.prepare().then(() => {
 
   const { io } = attachChatSocketServer(httpServer, {
     store,
+    attachmentStorage,
     authenticateSocket,
     rateLimiter,
     adapter: redis?.adapter,
@@ -146,6 +160,7 @@ app.prepare().then(() => {
   const shutdown = (signal: NodeJS.Signals) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
+    stopAttachmentCleanup?.();
     console.log(`\n> Received ${signal}. Shutting down gracefully...`);
 
     const forceExitTimer = setTimeout(() => {

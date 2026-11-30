@@ -72,7 +72,33 @@ export type EditMessageResult =
   | { ok: false; error: string };
 
 export type SoftDeleteMessageResult =
-  | { ok: true; roomId: string; deletedAt: string }
+  | {
+      ok: true;
+      roomId: string;
+      deletedAt: string;
+      deletedAttachmentKeys: string[];
+    }
+  | { ok: false; error: string };
+
+export type AttachmentStatus = "PENDING" | "READY" | "DELETED";
+
+export interface StoredAttachmentRecord {
+  id: string;
+  messageId: string | null;
+  uploaderId: string;
+  roomId: string;
+  key: string;
+  fileName: string;
+  mime: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  status: AttachmentStatus;
+  createdAt: string;
+}
+
+export type ValidateAttachmentsResult =
+  | { ok: true; attachments: StoredAttachmentRecord[] }
   | { ok: false; error: string };
 
 export type ToggleReactionResult =
@@ -136,8 +162,43 @@ export interface ChatStateStore {
   ): Promise<ToggleReactionResult>;
   getRoomHistory(
     roomId: string,
-    options?: { limit?: number; beforeId?: string; viewerUserId?: string }
+    options?: {
+      limit?: number;
+      beforeId?: string;
+      viewerUserId?: string;
+      resolveAttachmentUrl?: (key: string) => string;
+    }
   ): Promise<RoomHistoryPage>;
+
+  createPendingAttachment(input: {
+    uploaderId: string;
+    roomId: string;
+    key: string;
+    fileName: string;
+    mime: string;
+    size: number;
+  }): Promise<StoredAttachmentRecord>;
+  getAttachmentById(attachmentId: string): Promise<StoredAttachmentRecord | null>;
+  getUserUploadedBytesSince(userId: string, since: Date): Promise<number>;
+  markAttachmentReady(
+    attachmentId: string,
+    verified: { mime: string; size: number; width: number; height: number }
+  ): Promise<StoredAttachmentRecord | null>;
+  markAttachmentDeleted(attachmentId: string): Promise<void>;
+  validateAndPrepareAttachments(
+    attachmentIds: string[],
+    uploaderId: string,
+    roomId: string
+  ): Promise<ValidateAttachmentsResult>;
+  attachToMessage(messageId: string, attachmentIds: string[]): Promise<void>;
+  listStalePendingAttachments(
+    olderThan: Date,
+    limit: number
+  ): Promise<Array<{ id: string; key: string }>>;
+  listDeletedAttachments(
+    limit: number
+  ): Promise<Array<{ id: string; key: string }>>;
+  purgeAttachmentRecord(attachmentId: string): Promise<void>;
 
   markReadForward(
     roomId: string,
@@ -222,6 +283,8 @@ export class InMemoryChatStateStore implements ChatStateStore {
     string,
     Map<string, Set<string>>
   >();
+  private readonly attachments = new Map<string, StoredAttachmentRecord>();
+  private attachmentSeq = 0;
   private readonly lastRoomByUser = new Map<string, string>();
   private readonly presence: ChatPresenceStore;
 
@@ -500,7 +563,8 @@ export class InMemoryChatStateStore implements ChatStateStore {
   private serializeMessage(
     room: RoomRecord,
     msg: ChatMessage,
-    viewerUserId?: string
+    viewerUserId?: string,
+    resolveAttachmentUrl?: (key: string) => string
   ): ChatMessage {
     let replyTo: MessageReplyPreview | null | undefined = msg.replyTo;
     if (msg.replyToId) {
@@ -515,6 +579,20 @@ export class InMemoryChatStateStore implements ChatStateStore {
       }
     }
     const isDeleted = Boolean(msg.deletedAt);
+    const linkedAttachments = isDeleted
+      ? []
+      : Array.from(this.attachments.values())
+          .filter((a) => a.messageId === msg.id && a.status === "READY")
+          .map((a) => ({
+            id: a.id,
+            url: resolveAttachmentUrl ? resolveAttachmentUrl(a.key) : a.key,
+            fileName: a.fileName,
+            width: a.width,
+            height: a.height,
+            mime: a.mime,
+            size: a.size,
+          }));
+
     return {
       ...msg,
       content: isDeleted ? "" : msg.content,
@@ -523,6 +601,12 @@ export class InMemoryChatStateStore implements ChatStateStore {
       reactions: isDeleted
         ? []
         : this.getAggregatedReactions(msg.id, viewerUserId),
+      attachments:
+        linkedAttachments.length > 0
+          ? linkedAttachments
+          : isDeleted
+            ? []
+            : (msg.attachments ?? []),
     };
   }
 
@@ -595,9 +679,19 @@ export class InMemoryChatStateStore implements ChatStateStore {
     message.deletedAt = deletedAt;
     message.content = "";
     message.mentionedUserIds = [];
+    message.attachments = [];
     this.reactionsByMessage.delete(messageId);
 
-    return { ok: true, roomId: room.id, deletedAt };
+    const deletedAttachmentKeys: string[] = [];
+    for (const att of this.attachments.values()) {
+      if (att.messageId === messageId && att.status !== "DELETED") {
+        att.status = "DELETED";
+        att.messageId = null;
+        deletedAttachmentKeys.push(att.key);
+      }
+    }
+
+    return { ok: true, roomId: room.id, deletedAt, deletedAttachmentKeys };
   }
 
   async toggleReaction(
@@ -655,7 +749,12 @@ export class InMemoryChatStateStore implements ChatStateStore {
 
   async getRoomHistory(
     roomId: string,
-    options: { limit?: number; beforeId?: string; viewerUserId?: string } = {}
+    options: {
+      limit?: number;
+      beforeId?: string;
+      viewerUserId?: string;
+      resolveAttachmentUrl?: (key: string) => string;
+    } = {}
   ): Promise<RoomHistoryPage> {
     const room = this.rooms.get(roomId);
     if (!room) {
@@ -680,12 +779,180 @@ export class InMemoryChatStateStore implements ChatStateStore {
     const startIndex = Math.max(0, endIndex - limit);
     const rawSlice = all.slice(startIndex, endIndex);
     const messages = rawSlice.map((m) =>
-      this.serializeMessage(room, m, options.viewerUserId)
+      this.serializeMessage(
+        room,
+        m,
+        options.viewerUserId,
+        options.resolveAttachmentUrl
+      )
     );
     const hasMore = startIndex > 0;
     const nextCursor = hasMore && messages.length > 0 ? messages[0].id : null;
 
     return { messages, hasMore, nextCursor };
+  }
+
+  async createPendingAttachment(input: {
+    uploaderId: string;
+    roomId: string;
+    key: string;
+    fileName: string;
+    mime: string;
+    size: number;
+  }): Promise<StoredAttachmentRecord> {
+    this.attachmentSeq += 1;
+    const record: StoredAttachmentRecord = {
+      id: `att-${Date.now()}-${this.attachmentSeq}`,
+      messageId: null,
+      uploaderId: input.uploaderId,
+      roomId: input.roomId,
+      key: input.key,
+      fileName: input.fileName,
+      mime: input.mime,
+      size: input.size,
+      width: null,
+      height: null,
+      status: "PENDING",
+      createdAt: new Date().toISOString(),
+    };
+    this.attachments.set(record.id, record);
+    return { ...record };
+  }
+
+  async getAttachmentById(
+    attachmentId: string
+  ): Promise<StoredAttachmentRecord | null> {
+    const rec = this.attachments.get(attachmentId);
+    return rec ? { ...rec } : null;
+  }
+
+  async getUserUploadedBytesSince(
+    userId: string,
+    since: Date
+  ): Promise<number> {
+    const sinceMs = since.getTime();
+    let total = 0;
+    for (const att of this.attachments.values()) {
+      if (
+        att.uploaderId === userId &&
+        att.status !== "DELETED" &&
+        new Date(att.createdAt).getTime() >= sinceMs
+      ) {
+        total += att.size;
+      }
+    }
+    return total;
+  }
+
+  async markAttachmentReady(
+    attachmentId: string,
+    verified: { mime: string; size: number; width: number; height: number }
+  ): Promise<StoredAttachmentRecord | null> {
+    const rec = this.attachments.get(attachmentId);
+    if (!rec || rec.status !== "PENDING") return null;
+    rec.status = "READY";
+    rec.mime = verified.mime;
+    rec.size = verified.size;
+    rec.width = verified.width;
+    rec.height = verified.height;
+    return { ...rec };
+  }
+
+  async markAttachmentDeleted(attachmentId: string): Promise<void> {
+    const rec = this.attachments.get(attachmentId);
+    if (rec) {
+      rec.status = "DELETED";
+      rec.messageId = null;
+    }
+  }
+
+  async validateAndPrepareAttachments(
+    attachmentIds: string[],
+    uploaderId: string,
+    roomId: string
+  ): Promise<ValidateAttachmentsResult> {
+    const seen = new Set<string>();
+    const valid: StoredAttachmentRecord[] = [];
+    for (const id of attachmentIds) {
+      if (seen.has(id)) {
+        return { ok: false, error: "Duplicate attachment ID." };
+      }
+      seen.add(id);
+      const rec = this.attachments.get(id);
+      if (!rec) {
+        return { ok: false, error: "Attachment not found." };
+      }
+      if (rec.uploaderId !== uploaderId) {
+        return {
+          ok: false,
+          error: "Forbidden: attachment belongs to another user.",
+        };
+      }
+      if (rec.roomId !== roomId) {
+        return {
+          ok: false,
+          error: "Attachment belongs to a different room.",
+        };
+      }
+      if (rec.status !== "READY") {
+        return { ok: false, error: "Attachment is not ready." };
+      }
+      if (rec.messageId !== null) {
+        return {
+          ok: false,
+          error: "Attachment is already linked to another message.",
+        };
+      }
+      valid.push({ ...rec });
+    }
+    return { ok: true, attachments: valid };
+  }
+
+  async attachToMessage(
+    messageId: string,
+    attachmentIds: string[]
+  ): Promise<void> {
+    for (const id of attachmentIds) {
+      const rec = this.attachments.get(id);
+      if (rec && rec.status === "READY" && rec.messageId === null) {
+        rec.messageId = messageId;
+      }
+    }
+  }
+
+  async listStalePendingAttachments(
+    olderThan: Date,
+    limit: number
+  ): Promise<Array<{ id: string; key: string }>> {
+    const cutoff = olderThan.getTime();
+    const results: Array<{ id: string; key: string }> = [];
+    for (const att of this.attachments.values()) {
+      if (
+        att.status === "PENDING" &&
+        new Date(att.createdAt).getTime() < cutoff
+      ) {
+        results.push({ id: att.id, key: att.key });
+        if (results.length >= limit) break;
+      }
+    }
+    return results;
+  }
+
+  async listDeletedAttachments(
+    limit: number
+  ): Promise<Array<{ id: string; key: string }>> {
+    const results: Array<{ id: string; key: string }> = [];
+    for (const att of this.attachments.values()) {
+      if (att.status === "DELETED") {
+        results.push({ id: att.id, key: att.key });
+        if (results.length >= limit) break;
+      }
+    }
+    return results;
+  }
+
+  async purgeAttachmentRecord(attachmentId: string): Promise<void> {
+    this.attachments.delete(attachmentId);
   }
 
   async markReadForward(

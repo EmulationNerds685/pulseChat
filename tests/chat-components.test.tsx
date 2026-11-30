@@ -118,7 +118,7 @@ describe("MessageItem", () => {
     // No <img> element should ever be injected from message content
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByText("ts")).toBeTruthy();
-    expect(screen.getByText(`Beware ${xss}`)).toBeTruthy();
+    expect(screen.getByText("Beware")).toBeTruthy();
     expect(screen.getByText(`const a = "${xss}";`)).toBeTruthy();
   });
 

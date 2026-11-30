@@ -1,6 +1,9 @@
 import { z } from "zod";
 import {
+  ALLOWED_IMAGE_MIMES,
   ALLOWED_REACTION_EMOJIS,
+  MAX_ATTACHMENT_SIZE_BYTES,
+  MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_MENTIONS_PER_MESSAGE,
   MAX_MESSAGE_LENGTH,
   MAX_ROOM_DESCRIPTION_LENGTH,
@@ -77,24 +80,69 @@ export const deleteRoomSchema = z.object({
   roomId: roomSlugSchema,
 });
 
-export const sendMessageSchema = z.object({
-  content: z
-    .string({ required_error: "Message cannot be empty." })
+export const sendMessageSchema = z
+  .object({
+    content: z
+      .string({ required_error: "Message cannot be empty." })
+      .trim()
+      .max(
+        MAX_MESSAGE_LENGTH,
+        `Message must be at most ${MAX_MESSAGE_LENGTH} characters.`
+      ),
+    clientId: idTokenSchema.optional(),
+    replyToId: idTokenSchema.optional(),
+    mentionedUserIds: z
+      .array(idTokenSchema)
+      .max(
+        MAX_MENTIONS_PER_MESSAGE,
+        `At most ${MAX_MENTIONS_PER_MESSAGE} mentions are allowed per message.`
+      )
+      .optional(),
+    attachmentIds: z
+      .array(idTokenSchema)
+      .max(
+        MAX_ATTACHMENTS_PER_MESSAGE,
+        `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments are allowed per message.`
+      )
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasAttachments = Boolean(
+      data.attachmentIds && data.attachmentIds.length > 0
+    );
+    if (!hasAttachments && data.content.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["content"],
+        message: "Message cannot be empty.",
+      });
+    }
+  });
+
+export const requestUploadSchema = z.object({
+  roomId: roomSlugSchema,
+  fileName: z
+    .string({ required_error: "File name is required." })
     .trim()
-    .min(1, "Message cannot be empty.")
+    .min(1, "File name is required.")
+    .max(255, "File name is too long."),
+  mime: z.enum(ALLOWED_IMAGE_MIMES, {
+    errorMap: () => ({
+      message: "Only PNG, JPEG, WebP, and GIF images are allowed.",
+    }),
+  }),
+  size: z
+    .number({ required_error: "File size is required." })
+    .int("File size must be a whole number of bytes.")
+    .min(1, "File cannot be empty.")
     .max(
-      MAX_MESSAGE_LENGTH,
-      `Message must be at most ${MAX_MESSAGE_LENGTH} characters.`
+      MAX_ATTACHMENT_SIZE_BYTES,
+      `File size must be at most ${Math.floor(MAX_ATTACHMENT_SIZE_BYTES / (1024 * 1024))} MB.`
     ),
-  clientId: idTokenSchema.optional(),
-  replyToId: idTokenSchema.optional(),
-  mentionedUserIds: z
-    .array(idTokenSchema)
-    .max(
-      MAX_MENTIONS_PER_MESSAGE,
-      `At most ${MAX_MENTIONS_PER_MESSAGE} mentions are allowed per message.`
-    )
-    .optional(),
+});
+
+export const confirmUploadSchema = z.object({
+  attachmentId: idTokenSchema,
 });
 
 export const editMessageSchema = z.object({

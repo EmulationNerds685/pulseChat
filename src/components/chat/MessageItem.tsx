@@ -16,11 +16,7 @@ import {
 } from "lucide-react";
 import { Avatar, Button, IconButton } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import {
-  isEmojiOnlyMessage,
-  parseMessageContent,
-  type MessageSegment,
-} from "@/lib/messageContent";
+import { isEmojiOnlyMessage } from "@/lib/messageContent";
 import { formatFullTimestamp, formatMessageTime } from "@/lib/messageGrouping";
 import type { ChatMessage, RoomReadState } from "@/types/chat";
 import {
@@ -28,6 +24,8 @@ import {
   MAX_MESSAGE_LENGTH,
   MESSAGE_COLLAPSE_LENGTH,
 } from "@/types/constants";
+import MarkdownContent from "./MarkdownContent";
+import MessageAttachments from "./MessageAttachments";
 import SeenByIndicator from "./SeenByIndicator";
 import SystemMessage from "./SystemMessage";
 
@@ -63,10 +61,6 @@ export interface MessageItemProps {
   onJumpToMessage?: (messageId: string) => void;
 }
 
-function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function extractMentionedUserIds(
   text: string,
   mentionNamesById: Record<string, string> | undefined
@@ -79,167 +73,6 @@ function extractMentionedUserIds(
     }
   }
   return ids;
-}
-
-function renderTextWithMentions(
-  text: string,
-  mentionedUserIds: string[] | undefined,
-  mentionNamesById: Record<string, string> | undefined,
-  currentUserId: string | undefined,
-  isMe: boolean
-): ReactNode {
-  if (!mentionedUserIds || mentionedUserIds.length === 0 || !mentionNamesById) {
-    return text;
-  }
-
-  // Build list of valid (userId, name) pairs strictly from message.mentionedUserIds
-  const targets = mentionedUserIds
-    .map((id) => ({ id, name: mentionNamesById[id] }))
-    .filter((t): t is { id: string; name: string } => Boolean(t.name))
-    .sort((a, b) => b.name.length - a.name.length);
-
-  if (targets.length === 0) return text;
-
-  const pattern = targets.map((t) => `@${escapeRegExp(t.name)}`).join("|");
-  const re = new RegExp(`(${pattern})`, "g");
-  const parts = text.split(re);
-
-  if (parts.length === 1) return text;
-
-  const nameToId = new Map<string, string>();
-  for (const t of targets) {
-    nameToId.set(`@${t.name}`, t.id);
-  }
-
-  return parts.map((part, i) => {
-    const matchedUserId = nameToId.get(part);
-    if (!matchedUserId) {
-      return <span key={i}>{part}</span>;
-    }
-    const isSelfMention = Boolean(
-      currentUserId && matchedUserId === currentUserId
-    );
-    return (
-      <span
-        key={i}
-        className={cn(
-          "inline-flex items-center rounded px-1 py-0.5 font-medium",
-          isSelfMention
-            ? "bg-accent text-on-accent ring-1 ring-accent-hover/60"
-            : isMe
-              ? "bg-canvas/25 text-on-accent"
-              : "bg-accent-soft text-accent-text"
-        )}
-      >
-        {part}
-      </span>
-    );
-  });
-}
-
-function CodeBlockCard({
-  code,
-  language,
-}: {
-  code: string;
-  language?: string;
-}) {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
-
-  const handleCopyCode = useCallback(async () => {
-    try {
-      await navigator.clipboard?.writeText(code);
-      setCopied(true);
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard may be unavailable in restricted contexts
-    }
-  }, [code]);
-
-  return (
-    <div className="my-1.5 rounded-control border border-border bg-canvas/80 text-text overflow-hidden text-left">
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-surface-raised/80 px-3 py-1.5">
-        <span className="font-mono text-2xs text-text-muted">
-          {language ?? "code"}
-        </span>
-        <button
-          type="button"
-          onClick={handleCopyCode}
-          aria-label={copied ? "Code copied" : "Copy code"}
-          className="min-h-6 min-w-6 inline-flex items-center gap-1 rounded-control px-2 py-0.5 text-2xs font-medium text-text-secondary hover:bg-surface hover:text-text transition duration-fast cursor-pointer"
-        >
-          {copied ? (
-            <>
-              <Check className="h-3 w-3 text-success" aria-hidden="true" />
-              <span>Copied</span>
-            </>
-          ) : (
-            <>
-              <Copy className="h-3 w-3" aria-hidden="true" />
-              <span>Copy</span>
-            </>
-          )}
-        </button>
-      </div>
-      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-text">
-        <code>{code}</code>
-      </pre>
-    </div>
-  );
-}
-
-function renderSegments(
-  segments: MessageSegment[],
-  isMe: boolean,
-  mentionedUserIds?: string[],
-  mentionNamesById?: Record<string, string>,
-  currentUserId?: string
-) {
-  return segments.map((seg, idx) => {
-    if (seg.type === "code-block") {
-      return (
-        <CodeBlockCard
-          key={idx}
-          code={seg.content}
-          language={seg.language}
-        />
-      );
-    }
-    if (seg.type === "inline-code") {
-      return (
-        <code
-          key={idx}
-          className={cn(
-            "rounded px-1.5 py-0.5 font-mono text-xs",
-            isMe
-              ? "bg-canvas/25 text-on-accent"
-              : "bg-canvas/70 border border-border text-text"
-          )}
-        >
-          {seg.content}
-        </code>
-      );
-    }
-    return (
-      <span key={idx}>
-        {renderTextWithMentions(
-          seg.content,
-          mentionedUserIds,
-          mentionNamesById,
-          currentUserId,
-          isMe
-        )}
-      </span>
-    );
-  });
 }
 
 function getBubbleCornerClasses(
@@ -460,9 +293,14 @@ function MessageItemComponent({
     onToggleReaction,
   ]);
 
+  const attachments = isDeleted ? [] : (message.attachments ?? []);
   const emojiOnly = useMemo(
-    () => !isDeleted && !message.replyTo && isEmojiOnlyMessage(message.content),
-    [isDeleted, message.content, message.replyTo]
+    () =>
+      !isDeleted &&
+      !message.replyTo &&
+      attachments.length === 0 &&
+      isEmojiOnlyMessage(message.content),
+    [attachments.length, isDeleted, message.content, message.replyTo]
   );
 
   const isLongMessage =
@@ -471,11 +309,6 @@ function MessageItemComponent({
     isLongMessage && !expanded
       ? `${message.content.slice(0, MESSAGE_COLLAPSE_LENGTH).trimEnd()}…`
       : message.content;
-
-  const segments = useMemo(
-    () => (isDeleted || emojiOnly ? [] : parseMessageContent(visibleContent)),
-    [emojiOnly, isDeleted, visibleContent]
-  );
 
   if (message.type === "system") {
     return <SystemMessage message={message} />;
@@ -773,7 +606,7 @@ function MessageItemComponent({
           ) : (
             <div
               className={cn(
-                "rounded-bubble px-3.5 py-2 text-sm leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] min-w-0",
+                "rounded-bubble px-3.5 py-2 text-sm leading-relaxed break-words [overflow-wrap:anywhere] min-w-0",
                 getBubbleCornerClasses(isMe, isFirstInGroup, isLastInGroup),
                 isMe
                   ? "bg-accent text-on-accent"
@@ -785,12 +618,17 @@ function MessageItemComponent({
               )}
             >
               {renderQuoteReply()}
-              {renderSegments(
-                segments,
-                isMe,
-                message.mentionedUserIds,
-                mentionNamesById,
-                currentUserId
+              {visibleContent && (
+                <MarkdownContent
+                  content={visibleContent}
+                  isMe={isMe}
+                  mentionedUserIds={message.mentionedUserIds}
+                  mentionNamesById={mentionNamesById}
+                  currentUserId={currentUserId}
+                />
+              )}
+              {attachments.length > 0 && (
+                <MessageAttachments attachments={attachments} isMe={isMe} />
               )}
               {message.editedAt && (
                 <span

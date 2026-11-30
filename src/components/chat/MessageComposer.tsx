@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CornerUpLeft, Send, X } from "lucide-react";
+import { AlertCircle, CornerUpLeft, ImagePlus, Info, Send, X } from "lucide-react";
 import { Avatar, IconButton } from "@/components/ui";
+import type { DraftAttachment } from "@/hooks/useImageUploads";
 import { cn } from "@/lib/cn";
 import type { MessageReplyPreview, RoomMemberSummary } from "@/types/chat";
 import {
+  ALLOWED_IMAGE_MIMES,
   COMPOSER_COUNTER_THRESHOLD,
   COMPOSER_MAX_HEIGHT_PX,
   MAX_MENTIONS_PER_MESSAGE,
@@ -17,12 +19,20 @@ export interface MessageComposerProps {
   roomLabel: string;
   mentionCandidates?: RoomMemberSummary[];
   replyingTo?: MessageReplyPreview | null;
+  uploadsEnabled?: boolean;
+  draftAttachments?: DraftAttachment[];
+  hasUploading?: boolean;
+  uploadAnnouncement?: string;
+  onAddFiles?: (files: FileList | File[]) => void;
+  onRemoveDraft?: (localId: string) => void;
+  onClearDrafts?: () => void;
   onCancelReply?: () => void;
   onSearchMembers?: (query: string) => void;
   onSendMessage: (
     content: string,
     mentionedUserIds?: string[],
-    replyToId?: string
+    replyToId?: string,
+    attachmentIds?: string[]
   ) => void;
   onDraftChange: (value: string) => void;
   onStopTyping: () => void;
@@ -59,6 +69,13 @@ export default function MessageComposer({
   roomLabel,
   mentionCandidates = [],
   replyingTo = null,
+  uploadsEnabled = false,
+  draftAttachments = [],
+  hasUploading = false,
+  uploadAnnouncement = "",
+  onAddFiles,
+  onRemoveDraft,
+  onClearDrafts,
   onCancelReply,
   onSearchMembers,
   onSendMessage,
@@ -66,6 +83,7 @@ export default function MessageComposer({
   onStopTyping,
 }: MessageComposerProps) {
   const [draft, setDraft] = useState("");
+  const [showFormatHint, setShowFormatHint] = useState(false);
   const [mentionTrigger, setMentionTrigger] = useState<MentionTrigger | null>(
     null
   );
@@ -75,8 +93,10 @@ export default function MessageComposer({
   >([]);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isComposingRef = useRef(false);
   const shortcutHintId = useId();
+  const formatHintId = useId();
   const listboxId = useId();
 
   useLayoutEffect(() => {
@@ -151,16 +171,38 @@ export default function MessageComposer({
     });
   };
 
+  const readyAttachmentIds = useMemo(
+    () =>
+      draftAttachments
+        .filter((d) => d.status === "ready" && d.attachment)
+        .map((d) => d.attachment!.id),
+    [draftAttachments]
+  );
+
+  const canSend =
+    connected &&
+    !hasUploading &&
+    (draft.trim().length > 0 || readyAttachmentIds.length > 0);
+
   const handleSend = () => {
     const trimmed = draft.trim();
-    if (!trimmed || !connected) return;
+    if (!canSend) return;
 
     const validMentionIds = selectedMentions
       .filter((m) => trimmed.includes(`@${m.username}`))
       .map((m) => m.userId)
       .slice(0, MAX_MENTIONS_PER_MESSAGE);
 
-    if (replyingTo?.id) {
+    if (readyAttachmentIds.length > 0) {
+      onSendMessage(
+        trimmed,
+        validMentionIds.length > 0 ? validMentionIds : undefined,
+        replyingTo?.id,
+        readyAttachmentIds
+      );
+      onClearDrafts?.();
+      if (replyingTo?.id) onCancelReply?.();
+    } else if (replyingTo?.id) {
       onSendMessage(
         trimmed,
         validMentionIds.length > 0 ? validMentionIds : undefined,
@@ -176,6 +218,21 @@ export default function MessageComposer({
     setMentionTrigger(null);
     setSelectedMentions([]);
     onStopTyping();
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!uploadsEnabled || !connected || !onAddFiles) return;
+    const files: File[] = [];
+    for (const item of Array.from(e.clipboardData?.items ?? [])) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      onAddFiles(files);
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -321,7 +378,103 @@ export default function MessageComposer({
           </div>
         )}
 
+        {uploadsEnabled && draftAttachments.length > 0 && (
+          <div className="flex flex-wrap gap-2 border-b border-border bg-surface-raised/40 px-3 py-2">
+            {draftAttachments.map((att) => (
+              <div
+                key={att.localId}
+                className={cn(
+                  "relative flex items-center gap-2 rounded-control border p-1.5 pr-7 text-xs max-w-[220px]",
+                  att.status === "error"
+                    ? "border-danger/50 bg-danger-soft/40 text-danger-text"
+                    : "border-border bg-surface text-text"
+                )}
+              >
+                {att.previewUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={att.previewUrl}
+                    alt={att.fileName}
+                    className="h-10 w-10 rounded object-cover shrink-0 bg-canvas"
+                  />
+                )}
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-2xs">{att.fileName}</p>
+                  {att.status === "uploading" && (
+                    <div className="mt-1 space-y-0.5">
+                      <div className="h-1 w-24 overflow-hidden rounded-full bg-surface-raised">
+                        <div
+                          className="h-full bg-accent transition-all duration-fast"
+                          style={{ width: `${att.progress}%` }}
+                        />
+                      </div>
+                      <span className="font-mono text-2xs text-text-muted">
+                        Uploading {att.progress}%
+                      </span>
+                    </div>
+                  )}
+                  {att.status === "ready" && (
+                    <span className="text-2xs text-success">Ready</span>
+                  )}
+                  {att.status === "error" && (
+                    <p
+                      role="alert"
+                      className="flex items-start gap-1 text-2xs text-danger-text leading-tight"
+                    >
+                      <AlertCircle
+                        className="h-3 w-3 shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                      <span>{att.error || "Upload failed"}</span>
+                    </p>
+                  )}
+                </div>
+                {onRemoveDraft && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${att.fileName}`}
+                    onClick={() => onRemoveDraft(att.localId)}
+                    className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full text-text-muted hover:bg-surface-raised hover:text-text cursor-pointer"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className="flex items-end gap-2 p-2">
+          {uploadsEnabled && onAddFiles && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={ALLOWED_IMAGE_MIMES.join(",")}
+                multiple
+                tabIndex={-1}
+                aria-hidden="true"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files && e.target.files.length > 0) {
+                    onAddFiles(e.target.files);
+                    e.target.value = "";
+                  }
+                }}
+              />
+              <IconButton
+                variant="ghost"
+                disabled={!connected}
+                aria-label="Attach image"
+                title="Attach image (PNG, JPEG, WebP, GIF · max 5 MB)"
+                onClick={() => fileInputRef.current?.click()}
+                className="h-10 w-10 shrink-0 rounded-xl p-0"
+              >
+                <ImagePlus className="h-4 w-4" aria-hidden="true" />
+              </IconButton>
+            </>
+          )}
+
           <textarea
             ref={textareaRef}
             rows={1}
@@ -331,6 +484,7 @@ export default function MessageComposer({
               handleChange(e.target.value, e.target.selectionStart)
             }
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             onCompositionStart={() => {
               isComposingRef.current = true;
             }}
@@ -376,7 +530,7 @@ export default function MessageComposer({
             <IconButton
               variant="primary"
               onClick={handleSend}
-              disabled={!connected || !draft.trim()}
+              disabled={!canSend}
               aria-label="Send message"
               className="h-10 w-10 shrink-0 rounded-xl p-0"
             >
@@ -384,6 +538,48 @@ export default function MessageComposer({
             </IconButton>
           </div>
         </div>
+
+        <div className="flex items-center justify-between gap-2 px-3 pb-1.5">
+          <button
+            type="button"
+            aria-expanded={showFormatHint}
+            aria-controls={formatHintId}
+            onClick={() => setShowFormatHint((v) => !v)}
+            className="inline-flex items-center gap-1 text-2xs text-text-muted hover:text-text-secondary transition duration-fast cursor-pointer"
+          >
+            <Info className="h-3 w-3" aria-hidden="true" />
+            <span>Formatting</span>
+          </button>
+        </div>
+
+        {showFormatHint && (
+          <div
+            id={formatHintId}
+            className="border-t border-border/70 bg-surface-raised/40 px-3 py-1.5 text-2xs text-text-secondary flex flex-wrap gap-x-3 gap-y-1"
+          >
+            <span>
+              <code className="font-mono text-text">**bold**</code>
+            </span>
+            <span>
+              <code className="font-mono text-text">*italic*</code>
+            </span>
+            <span>
+              <code className="font-mono text-text">~~strike~~</code>
+            </span>
+            <span>
+              <code className="font-mono text-text">`code`</code>
+            </span>
+            <span>
+              <code className="font-mono text-text">```block```</code>
+            </span>
+            <span>
+              <code className="font-mono text-text">&gt; quote</code>
+            </span>
+            <span>
+              <code className="font-mono text-text">- list</code>
+            </span>
+          </div>
+        )}
 
         {!connected && (
           <div className="flex items-center gap-2 border-t border-warning/20 bg-warning-soft px-3 py-1.5 text-xs text-warning-text rounded-b-card">
@@ -397,6 +593,10 @@ export default function MessageComposer({
           </div>
         )}
       </div>
+
+      <span className="sr-only" aria-live="polite">
+        {uploadAnnouncement}
+      </span>
     </div>
   );
 }

@@ -29,6 +29,8 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfigMap = {
   edit_message: { points: 10, duration: 30 },
   delete_message: { points: 10, duration: 30 },
   toggle_reaction: { points: 30, duration: 10 },
+  request_upload: { points: 10, duration: 60 },
+  confirm_upload: { points: 20, duration: 60 },
   create_room: { points: 3, duration: 60 },
   edit_room: { points: 5, duration: 60 },
   delete_room: { points: 3, duration: 60 },
@@ -40,21 +42,7 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfigMap = {
   room_members: { points: 20, duration: 10 },
 };
 
-const ALL_EVENTS: RateLimitedEvent[] = [
-  "send_message",
-  "edit_message",
-  "delete_message",
-  "toggle_reaction",
-  "create_room",
-  "edit_room",
-  "delete_room",
-  "join_room",
-  "typing_start",
-  "load_more_history",
-  "mark_read",
-  "mark_all_read",
-  "room_members",
-];
+const ALL_EVENTS = Object.keys(DEFAULT_RATE_LIMITS) as RateLimitedEvent[];
 
 export class InMemoryChatRateLimiter implements ChatRateLimiter {
   private readonly limiters: Record<RateLimitedEvent, RateLimiterMemory>;

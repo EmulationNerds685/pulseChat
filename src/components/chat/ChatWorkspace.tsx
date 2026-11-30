@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ImagePlus } from "lucide-react";
 import { useDrawers } from "@/hooks/useDrawers";
+import { useImageUploads } from "@/hooks/useImageUploads";
 import { useMessageScroll } from "@/hooks/useMessageScroll";
 import { useReadReceipts } from "@/hooks/useReadReceipts";
 import { useTypingEmitter } from "@/hooks/useTypingEmitter";
@@ -42,6 +44,7 @@ export interface ChatWorkspaceProps {
   readReceipts?: boolean;
   socketId: string | undefined;
   connected: boolean;
+  uploadsEnabled?: boolean;
   currentRoomId: string;
   rooms: RoomSummary[];
   unreadByRoom?: Record<string, RoomUnreadCount>;
@@ -77,7 +80,8 @@ export interface ChatWorkspaceProps {
   onSendMessage: (
     content: string,
     mentionedUserIds?: string[],
-    replyToId?: string
+    replyToId?: string,
+    attachmentIds?: string[]
   ) => void;
   onRetryMessage?: (message: ChatMessage) => void;
   onEditMessage?: (
@@ -106,6 +110,7 @@ export default function ChatWorkspace({
   readReceipts = true,
   socketId,
   connected,
+  uploadsEnabled = false,
   currentRoomId,
   rooms,
   unreadByRoom,
@@ -152,8 +157,23 @@ export default function ChatWorkspace({
     string | null
   >(null);
   const [selfDeleteAnnouncement, setSelfDeleteAnnouncement] = useState("");
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const dragDepthRef = useRef(0);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const announceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const {
+    drafts: draftAttachments,
+    hasUploading,
+    announcement: uploadAnnouncement,
+    addFiles,
+    removeDraft,
+    clearDrafts,
+  } = useImageUploads({
+    roomId: currentRoomId,
+    enabled: uploadsEnabled,
+    connected,
+  });
 
   const activeRoom = rooms.find((r) => r.id === currentRoomId);
   const isRoomOwner = Boolean(
@@ -381,8 +401,49 @@ export default function ChatWorkspace({
         id="chat-main"
         tabIndex={-1}
         aria-label="Chat feed"
-        className="flex-1 flex flex-col min-w-0 bg-canvas focus:outline-none"
+        onDragEnter={(e) => {
+          if (!uploadsEnabled || !connected) return;
+          if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+          e.preventDefault();
+          dragDepthRef.current += 1;
+          setIsDraggingFile(true);
+        }}
+        onDragOver={(e) => {
+          if (!uploadsEnabled || !connected) return;
+          if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+          e.preventDefault();
+        }}
+        onDragLeave={(e) => {
+          if (!uploadsEnabled) return;
+          e.preventDefault();
+          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+          if (dragDepthRef.current === 0) setIsDraggingFile(false);
+        }}
+        onDrop={(e) => {
+          if (!uploadsEnabled || !connected) return;
+          e.preventDefault();
+          dragDepthRef.current = 0;
+          setIsDraggingFile(false);
+          if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+            addFiles(e.dataTransfer.files);
+          }
+        }}
+        className="relative flex-1 flex flex-col min-w-0 bg-canvas focus:outline-none"
       >
+        {isDraggingFile && uploadsEnabled && connected && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-card border-2 border-dashed border-accent bg-canvas/90 text-accent-text shadow-lg"
+          >
+            <ImagePlus className="h-8 w-8" />
+            <p className="text-sm font-medium text-text">
+              Drop images to upload
+            </p>
+            <p className="text-xs text-text-muted">
+              PNG, JPEG, WebP, or GIF · max 5 MB each
+            </p>
+          </div>
+        )}
         <RoomHeader
           activeRoom={activeRoom}
           currentRoomId={currentRoomId}
@@ -443,6 +504,13 @@ export default function ChatWorkspace({
             roomLabel={isPrivate ? roomName : `#${roomName}`}
             mentionCandidates={combinedMentionCandidates}
             replyingTo={replyingTo}
+            uploadsEnabled={uploadsEnabled}
+            draftAttachments={draftAttachments}
+            hasUploading={hasUploading}
+            uploadAnnouncement={uploadAnnouncement}
+            onAddFiles={addFiles}
+            onRemoveDraft={removeDraft}
+            onClearDrafts={clearDrafts}
             onCancelReply={() => setReplyingTo(null)}
             onSearchMembers={onSearchMembers}
             onSendMessage={onSendMessage}

@@ -148,6 +148,37 @@ function buildMockMessages(): ChatMessage[] {
       timestamp: todayAt(9, 13),
     },
     {
+      id: "m-today-markdown",
+      type: "message",
+      sender: "Sarah Chen",
+      userId: "u-sarah",
+      avatarColor: "#06b6d4",
+      content:
+        "## Markdown check\n**Bold**, *italic*, ~~strike~~, and `inlineCode()`.\n> Blockquote with https://example.com/docs\n- Item one\n- Item two",
+      roomId: "design-critique",
+      timestamp: todayAt(9, 14),
+      attachments: [
+        {
+          id: "att-dev-1",
+          url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+          fileName: "preview-1.png",
+          width: 800,
+          height: 600,
+          mime: "image/png",
+          size: 12345,
+        },
+        {
+          id: "att-dev-2",
+          url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+          fileName: "preview-2.png",
+          width: 600,
+          height: 800,
+          mime: "image/png",
+          size: 23456,
+        },
+      ],
+    },
+    {
       id: "m-today-3",
       type: "message",
       sender: "You",

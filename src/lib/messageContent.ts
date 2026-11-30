@@ -148,3 +148,61 @@ export function parseMessageContent(content: string): MessageSegment[] {
 
   return segments;
 }
+
+/**
+ * Escapes an unclosed trailing triple-backtick fence so markdown renderers
+ * treat it as plain text instead of swallowing the rest of the message.
+ */
+export function escapeUnclosedCodeFences(content: string): string {
+  if (!content.includes("```")) return content;
+  const lines = content.split("\n");
+  let openLineIdx = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/\r$/, "");
+    if (openLineIdx === -1) {
+      if (/^```[^`]*$/.test(line)) {
+        openLineIdx = i;
+      }
+    } else if (/^```[ \t]*$/.test(line)) {
+      openLineIdx = -1;
+    }
+  }
+
+  if (openLineIdx !== -1) {
+    lines[openLineIdx] = lines[openLineIdx].replace(/^```/, "\\`\\`\\`");
+    return lines.join("\n");
+  }
+  return content;
+}
+
+/**
+ * Validates that a link href uses only http, https, or mailto, and extracts
+ * a safe destination host label for hover/focus display.
+ */
+export function getSafeLinkInfo(
+  href: string | undefined
+): { safeHref: string; hostLabel: string } | null {
+  if (!href) return null;
+  const trimmed = href.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return {
+        safeHref: parsed.toString(),
+        hostLabel: parsed.hostname,
+      };
+    }
+    if (parsed.protocol === "mailto:") {
+      const target = parsed.pathname.trim();
+      return {
+        safeHref: parsed.toString(),
+        hostLabel: target || "mailto",
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

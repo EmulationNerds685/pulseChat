@@ -30,3 +30,26 @@ export const ALLOWED_REACTION_EMOJIS = [
 ] as const;
 export const MAX_DISTINCT_REACTIONS_PER_MESSAGE = 10;
 export const REPLY_SNIPPET_MAX_LENGTH = 100;
+
+export const ALLOWED_IMAGE_MIMES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+] as const;
+export type AllowedImageMime = (typeof ALLOWED_IMAGE_MIMES)[number];
+
+export const IMAGE_MIME_TO_EXT: Record<AllowedImageMime, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+export const MAX_ATTACHMENT_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_ATTACHMENTS_PER_MESSAGE = 4;
+export const DAILY_UPLOAD_QUOTA_BYTES = 50 * 1024 * 1024; // 50 MB / 24h
+export const MAX_IMAGE_DIMENSION = 8000;
+export const UPLOAD_PRESIGN_TTL_SECONDS = 300; // 5 minutes
+export const PENDING_ATTACHMENT_MAX_AGE_MS = 60 * 60 * 1000; // 1 hour
+export const ATTACHMENT_CLEANUP_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes

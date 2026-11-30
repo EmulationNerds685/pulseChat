@@ -5,17 +5,21 @@ import { slugifyRoomName } from "../lib/roomSlug";
 import type {
   ChatMessage,
   ClientToServerEvents,
+  MessageAttachment,
   RateLimitedEvent,
   ServerToClientEvents,
   SocketData,
   UserRecord,
 } from "../types/chat";
 import {
+  DAILY_UPLOAD_QUOTA_BYTES,
   MARK_READ_THROTTLE_MS,
+  MAX_ATTACHMENT_SIZE_BYTES,
   MAX_ROOM_MEMBERS_QUERY_LIMIT,
   PRESENCE_HEARTBEAT_INTERVAL_MS,
 } from "../types/constants";
 import {
+  confirmUploadSchema,
   createRoomSchema,
   deleteMessageSchema,
   deleteRoomSchema,
@@ -26,6 +30,7 @@ import {
   loadMoreHistorySchema,
   markAllReadSchema,
   markReadSchema,
+  requestUploadSchema,
   roomMembersSchema,
   sendMessageSchema,
   toggleReactionSchema,
@@ -33,6 +38,12 @@ import {
 } from "../types/schemas";
 import type { SocketAuthenticator } from "./auth";
 import { resolveCorsOrigin } from "./cors";
+import { inspectImageHeader } from "./imageInspect";
+import {
+  buildAttachmentKey,
+  sanitizeDisplayFileName,
+  type AttachmentStorage,
+} from "./r2";
 import {
   InMemoryChatRateLimiter,
   type ChatRateLimiter,
@@ -49,7 +60,9 @@ export interface AttachChatSocketServerOptions {
   roomCountsThrottleMs?: number;
   presenceHeartbeatIntervalMs?: number;
   markReadThrottleMs?: number;
+  dailyUploadQuotaBytes?: number;
   store?: ChatStateStore;
+  attachmentStorage?: AttachmentStorage | null;
   rateLimiter?: ChatRateLimiter;
   rateLimits?: Partial<RateLimitConfigMap>;
   allowedOriginsEnv?: string;
@@ -89,7 +102,13 @@ export function attachChatSocketServer(
     options.presenceHeartbeatIntervalMs ?? PRESENCE_HEARTBEAT_INTERVAL_MS;
   const markReadThrottleMs =
     options.markReadThrottleMs ?? MARK_READ_THROTTLE_MS;
+  const dailyUploadQuotaBytes =
+    options.dailyUploadQuotaBytes ?? DAILY_UPLOAD_QUOTA_BYTES;
   const store: ChatStateStore = options.store ?? new InMemoryChatStateStore();
+  const storage: AttachmentStorage | null = options.attachmentStorage ?? null;
+  const resolveAttachmentUrl = storage
+    ? (key: string) => storage.getPublicUrl(key)
+    : undefined;
   const rateLimiter: ChatRateLimiter =
     options.rateLimiter ?? new InMemoryChatRateLimiter(options.rateLimits);
   const authenticateSocket: SocketAuthenticator =
@@ -288,6 +307,11 @@ export function attachChatSocketServer(
     // Join personal per-user room for multi-tab sync and unread updates
     void socket.join(userRoomName(authUser.id));
 
+    // Advertise server capabilities (e.g. whether R2 image uploads are enabled)
+    socket.emit("server_config", {
+      uploadsEnabled: Boolean(storage?.isConfigured),
+    });
+
     const heartbeatTimer = setInterval(() => {
       void store.refreshUserPresence(socket.id).catch((err) => {
         console.error("> Failed to refresh presence TTL:", err);
@@ -377,6 +401,7 @@ export function attachChatSocketServer(
           store.getRoomHistory(targetRoomId, {
             limit: HISTORY_PAGE_SIZE,
             viewerUserId: authUser.id,
+            resolveAttachmentUrl,
           }),
           store.getUserLastReadMessageId(targetRoomId, authUser.id),
           store.getRoomReadStates(
@@ -590,6 +615,37 @@ export function attachChatSocketServer(
           replyToPreview = buildReplyPreview(replyTarget);
         }
 
+        // Validate attachmentIds if provided (owner, same room, READY, unattached)
+        const attachmentIds = parsed.data.attachmentIds ?? [];
+        let messageAttachments: MessageAttachment[] = [];
+        if (attachmentIds.length > 0) {
+          if (!storage?.isConfigured) {
+            ack?.({
+              ok: false,
+              error: "Image uploads are not configured on this server.",
+            });
+            return;
+          }
+          const validated = await store.validateAndPrepareAttachments(
+            attachmentIds,
+            authUser.id,
+            user.roomId
+          );
+          if (!validated.ok) {
+            ack?.({ ok: false, error: validated.error });
+            return;
+          }
+          messageAttachments = validated.attachments.map((att) => ({
+            id: att.id,
+            url: storage.getPublicUrl(att.key),
+            fileName: att.fileName,
+            width: att.width,
+            height: att.height,
+            mime: att.mime,
+            size: att.size,
+          }));
+        }
+
         // Validate mentionedUserIds against room access; drop invalid ones silently
         const uniqueMentionIds = Array.from(
           new Set(parsed.data.mentionedUserIds ?? [])
@@ -620,12 +676,21 @@ export function attachChatSocketServer(
           replyToId: parsed.data.replyToId ?? null,
           replyTo: replyToPreview,
           reactions: [],
+          attachments: messageAttachments,
         };
 
-        const { message: msg, created } =
+        const { message: savedMsg, created } =
           await store.pushMessageWithIdempotency(user.roomId, draft);
 
+        const msg: ChatMessage =
+          messageAttachments.length > 0
+            ? { ...savedMsg, attachments: messageAttachments }
+            : savedMsg;
+
         if (created) {
+          if (attachmentIds.length > 0) {
+            await store.attachToMessage(msg.id, attachmentIds);
+          }
           await clearTypingAndBroadcast(user.roomId, socket.id);
           io.to(user.roomId).emit("new_message", msg);
 
@@ -745,6 +810,19 @@ export function attachChatSocketServer(
           return;
         }
 
+        if (storage && result.deletedAttachmentKeys.length > 0) {
+          void Promise.allSettled(
+            result.deletedAttachmentKeys.map((key) =>
+              storage.deleteObject(key).catch((err) => {
+                console.error(
+                  `> Best-effort R2 delete failed for ${key} (cleanup job will retry):`,
+                  err
+                );
+              })
+            )
+          );
+        }
+
         io.to(result.roomId).emit("message_deleted", {
           roomId: result.roomId,
           id: messageId,
@@ -807,6 +885,195 @@ export function attachChatSocketServer(
         ack?.({ ok: true, count: result.count, reacted: result.reacted });
       } catch (err) {
         console.error("> Error in toggle_reaction:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("request_upload", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "request_upload", ack))) return;
+
+        if (!storage?.isConfigured) {
+          ack?.({
+            ok: false,
+            error: "Image uploads are not configured on this server.",
+          });
+          return;
+        }
+
+        const parsed = requestUploadSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const { roomId, fileName, mime, size } = parsed.data;
+        if (!(await store.canAccessRoom(roomId, authUser.id))) {
+          ack?.({
+            ok: false,
+            error: "Forbidden: you do not have access to this room.",
+          });
+          return;
+        }
+
+        const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+        const usedBytes = await store.getUserUploadedBytesSince(
+          authUser.id,
+          since
+        );
+        if (usedBytes + size > dailyUploadQuotaBytes) {
+          ack?.({
+            ok: false,
+            error: "Daily upload quota exceeded. Please try again tomorrow.",
+          });
+          return;
+        }
+
+        const key = buildAttachmentKey(roomId, authUser.id, mime);
+        const safeName = sanitizeDisplayFileName(fileName);
+        const pending = await store.createPendingAttachment({
+          uploaderId: authUser.id,
+          roomId,
+          key,
+          fileName: safeName,
+          mime,
+          size,
+        });
+
+        const { uploadUrl, expiresAt } = await storage.createPresignedPut({
+          key,
+          contentType: mime,
+          contentLength: size,
+        });
+
+        ack?.({
+          ok: true,
+          attachmentId: pending.id,
+          uploadUrl,
+          expiresAt,
+        });
+      } catch (err) {
+        console.error("> Error in request_upload:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("confirm_upload", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "confirm_upload", ack))) return;
+
+        if (!storage?.isConfigured) {
+          ack?.({
+            ok: false,
+            error: "Image uploads are not configured on this server.",
+          });
+          return;
+        }
+
+        const parsed = confirmUploadSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const att = await store.getAttachmentById(parsed.data.attachmentId);
+        if (!att) {
+          ack?.({ ok: false, error: "Attachment not found." });
+          return;
+        }
+        if (att.uploaderId !== authUser.id) {
+          ack?.({
+            ok: false,
+            error: "Forbidden: attachment belongs to another user.",
+          });
+          return;
+        }
+        if (att.status !== "PENDING") {
+          ack?.({ ok: false, error: "Attachment is not pending confirmation." });
+          return;
+        }
+        if (!(await store.canAccessRoom(att.roomId, authUser.id))) {
+          ack?.({
+            ok: false,
+            error: "Forbidden: you do not have access to this room.",
+          });
+          return;
+        }
+
+        const rejectAndDelete = async (error: string) => {
+          await store.markAttachmentDeleted(att.id);
+          await storage.deleteObject(att.key).catch((err) => {
+            console.error(`> Failed to delete rejected upload ${att.key}:`, err);
+          });
+          ack?.({ ok: false, error });
+        };
+
+        const head = await storage.headObject(att.key);
+        if (!head.exists || typeof head.contentLength !== "number") {
+          await rejectAndDelete("Uploaded file was not found in storage.");
+          return;
+        }
+
+        if (
+          head.contentLength < 1 ||
+          head.contentLength > MAX_ATTACHMENT_SIZE_BYTES ||
+          head.contentLength !== att.size
+        ) {
+          await rejectAndDelete(
+            "Uploaded file size does not match the authorized upload."
+          );
+          return;
+        }
+
+        const normalizedHeadMime = head.contentType
+          ?.split(";")[0]
+          ?.trim()
+          .toLowerCase();
+        if (normalizedHeadMime && normalizedHeadMime !== att.mime) {
+          await rejectAndDelete(
+            "Uploaded content type does not match the authorized image type."
+          );
+          return;
+        }
+
+        const prefix = await storage.readObjectPrefix(att.key, 65_536);
+        const inspected = inspectImageHeader(prefix ?? new Uint8Array());
+        if (!inspected.ok) {
+          await rejectAndDelete(inspected.error);
+          return;
+        }
+        if (inspected.mime !== att.mime) {
+          await rejectAndDelete(
+            "Uploaded image bytes do not match the declared MIME type."
+          );
+          return;
+        }
+
+        const ready = await store.markAttachmentReady(att.id, {
+          mime: inspected.mime,
+          size: head.contentLength,
+          width: inspected.width,
+          height: inspected.height,
+        });
+        if (!ready) {
+          await rejectAndDelete("Attachment could not be finalized.");
+          return;
+        }
+
+        ack?.({
+          ok: true,
+          attachment: {
+            id: ready.id,
+            url: storage.getPublicUrl(ready.key),
+            fileName: ready.fileName,
+            width: ready.width,
+            height: ready.height,
+            mime: ready.mime,
+            size: ready.size,
+          },
+        });
+      } catch (err) {
+        console.error("> Error in confirm_upload:", err);
         ack?.({ ok: false, error: "Internal server error." });
       }
     });
@@ -977,6 +1244,7 @@ export function attachChatSocketServer(
           limit: limit ?? HISTORY_PAGE_SIZE,
           beforeId: cursor,
           viewerUserId: authUser.id,
+          resolveAttachmentUrl,
         });
 
         ack?.({

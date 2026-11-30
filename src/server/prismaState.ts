@@ -22,7 +22,9 @@ import {
   type MessageLookupRecord,
   type RoomHistoryPage,
   type SoftDeleteMessageResult,
+  type StoredAttachmentRecord,
   type ToggleReactionResult,
+  type ValidateAttachmentsResult,
 } from "./state";
 
 function isUniqueConstraintError(err: unknown): boolean {
@@ -95,13 +97,13 @@ export class PrismaChatStateStore implements ChatStateStore {
         ownerId,
         ...(ownerId
           ? {
-              memberships: {
-                create: {
-                  userId: ownerId,
-                  role: "owner",
-                },
+            memberships: {
+              create: {
+                userId: ownerId,
+                role: "owner",
               },
-            }
+            },
+          }
           : {}),
       },
     });
@@ -241,10 +243,10 @@ export class PrismaChatStateStore implements ChatStateStore {
           roomId: room.id,
           ...(prefix
             ? {
-                user: {
-                  name: { startsWith: prefix, mode: "insensitive" },
-                },
-              }
+              user: {
+                name: { startsWith: prefix, mode: "insensitive" },
+              },
+            }
             : {}),
         },
         take: limit,
@@ -273,8 +275,8 @@ export class PrismaChatStateStore implements ChatStateStore {
     const users = await this.prisma.user.findMany({
       where: prefix
         ? {
-            name: { startsWith: prefix, mode: "insensitive" },
-          }
+          name: { startsWith: prefix, mode: "insensitive" },
+        }
         : undefined,
       take: limit,
       orderBy: { name: "asc" },
@@ -378,13 +380,13 @@ export class PrismaChatStateStore implements ChatStateStore {
           createdAt: new Date(msg.timestamp),
           ...(mentionIds.length > 0
             ? {
-                mentions: {
-                  createMany: {
-                    data: mentionIds.map((userId) => ({ userId })),
-                    skipDuplicates: true,
-                  },
+              mentions: {
+                createMany: {
+                  data: mentionIds.map((userId) => ({ userId })),
+                  skipDuplicates: true,
                 },
-              }
+              },
+            }
             : {}),
         },
         include: {
@@ -549,13 +551,13 @@ export class PrismaChatStateStore implements ChatStateStore {
           editedAt,
           ...(uniqueMentions.length > 0
             ? {
-                mentions: {
-                  createMany: {
-                    data: uniqueMentions.map((userId) => ({ userId })),
-                    skipDuplicates: true,
-                  },
+              mentions: {
+                createMany: {
+                  data: uniqueMentions.map((userId) => ({ userId })),
+                  skipDuplicates: true,
                 },
-              }
+              },
+            }
             : {}),
         },
         include: {
@@ -634,9 +636,19 @@ export class PrismaChatStateStore implements ChatStateStore {
     }
 
     const deletedAt = new Date();
-    await this.prisma.$transaction(async (tx) => {
+    const deletedAttachmentKeys = await this.prisma.$transaction(async (tx) => {
       await tx.messageMention.deleteMany({ where: { messageId } });
       await tx.reaction.deleteMany({ where: { messageId } });
+      const linkedAttachments = await tx.attachment.findMany({
+        where: { messageId, status: { not: "DELETED" } },
+        select: { id: true, key: true },
+      });
+      if (linkedAttachments.length > 0) {
+        await tx.attachment.updateMany({
+          where: { id: { in: linkedAttachments.map((a) => a.id) } },
+          data: { status: "DELETED", messageId: null },
+        });
+      }
       await tx.message.update({
         where: { id: messageId },
         data: {
@@ -644,12 +656,14 @@ export class PrismaChatStateStore implements ChatStateStore {
           content: "",
         },
       });
+      return linkedAttachments.map((a) => a.key);
     });
 
     return {
       ok: true,
       roomId: existing.room.slug,
       deletedAt: deletedAt.toISOString(),
+      deletedAttachmentKeys,
     };
   }
 
@@ -740,7 +754,12 @@ export class PrismaChatStateStore implements ChatStateStore {
 
   async getRoomHistory(
     roomId: string,
-    options: { limit?: number; beforeId?: string; viewerUserId?: string } = {}
+    options: {
+      limit?: number;
+      beforeId?: string;
+      viewerUserId?: string;
+      resolveAttachmentUrl?: (key: string) => string;
+    } = {}
   ): Promise<RoomHistoryPage> {
     const room = await this.prisma.room.findUnique({
       where: { slug: roomId },
@@ -761,9 +780,9 @@ export class PrismaChatStateStore implements ChatStateStore {
       take: limit + 1,
       ...(options.beforeId
         ? {
-            cursor: { id: options.beforeId },
-            skip: 1,
-          }
+          cursor: { id: options.beforeId },
+          skip: 1,
+        }
         : {}),
       select: {
         id: true,
@@ -796,6 +815,19 @@ export class PrismaChatStateStore implements ChatStateStore {
             userId: true,
           },
         },
+        attachments: {
+          where: { status: "READY" },
+          orderBy: { createdAt: "asc" },
+          select: {
+            id: true,
+            key: true,
+            fileName: true,
+            width: true,
+            height: true,
+            mime: true,
+            size: true,
+          },
+        },
       },
     });
 
@@ -817,12 +849,12 @@ export class PrismaChatStateStore implements ChatStateStore {
         }),
         options.viewerUserId
           ? this.prisma.reaction.findMany({
-              where: {
-                messageId: { in: activeMessageIds },
-                userId: options.viewerUserId,
-              },
-              select: { messageId: true, emoji: true },
-            })
+            where: {
+              messageId: { in: activeMessageIds },
+              userId: options.viewerUserId,
+            },
+            select: { messageId: true, emoji: true },
+          })
           : Promise.resolve([]),
       ]);
 
@@ -841,6 +873,7 @@ export class PrismaChatStateStore implements ChatStateStore {
       }
     }
 
+    const resolveUrl = options.resolveAttachmentUrl;
     const messages: ChatMessage[] = pageRows.map((row) => {
       const isDeleted = Boolean(row.deletedAt);
       return {
@@ -861,11 +894,252 @@ export class PrismaChatStateStore implements ChatStateStore {
         replyToId: row.replyToId ?? null,
         replyTo: row.replyTo ? buildReplyPreview(row.replyTo) : null,
         reactions: isDeleted ? [] : (reactionsByMessage.get(row.id) ?? []),
+        attachments: isDeleted
+          ? []
+          : row.attachments.map((a) => ({
+            id: a.id,
+            url: resolveUrl ? resolveUrl(a.key) : a.key,
+            fileName: a.fileName,
+            width: a.width,
+            height: a.height,
+            mime: a.mime,
+            size: a.size,
+          })),
       };
     });
 
     const nextCursor = hasMore && messages.length > 0 ? messages[0].id : null;
     return { messages, hasMore, nextCursor };
+  }
+
+  async createPendingAttachment(input: {
+    uploaderId: string;
+    roomId: string;
+    key: string;
+    fileName: string;
+    mime: string;
+    size: number;
+  }): Promise<StoredAttachmentRecord> {
+    const room = await this.prisma.room.findUnique({
+      where: { slug: input.roomId },
+      select: { id: true, slug: true },
+    });
+    if (!room) {
+      throw new Error("Room does not exist.");
+    }
+
+    const created = await this.prisma.attachment.create({
+      data: {
+        uploaderId: input.uploaderId,
+        roomId: room.id,
+        key: input.key,
+        fileName: input.fileName,
+        mime: input.mime,
+        size: input.size,
+        status: "PENDING",
+      },
+    });
+
+    return {
+      id: created.id,
+      messageId: created.messageId,
+      uploaderId: created.uploaderId,
+      roomId: room.slug,
+      key: created.key,
+      fileName: created.fileName,
+      mime: created.mime,
+      size: created.size,
+      width: created.width,
+      height: created.height,
+      status: created.status,
+      createdAt: created.createdAt.toISOString(),
+    };
+  }
+
+  async getAttachmentById(
+    attachmentId: string
+  ): Promise<StoredAttachmentRecord | null> {
+    const row = await this.prisma.attachment.findUnique({
+      where: { id: attachmentId },
+      include: { room: { select: { slug: true } } },
+    });
+    if (!row) return null;
+    return {
+      id: row.id,
+      messageId: row.messageId,
+      uploaderId: row.uploaderId,
+      roomId: row.room.slug,
+      key: row.key,
+      fileName: row.fileName,
+      mime: row.mime,
+      size: row.size,
+      width: row.width,
+      height: row.height,
+      status: row.status,
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  async getUserUploadedBytesSince(
+    userId: string,
+    since: Date
+  ): Promise<number> {
+    const agg = await this.prisma.attachment.aggregate({
+      where: {
+        uploaderId: userId,
+        status: { not: "DELETED" },
+        createdAt: { gte: since },
+      },
+      _sum: { size: true },
+    });
+    return agg._sum.size ?? 0;
+  }
+
+  async markAttachmentReady(
+    attachmentId: string,
+    verified: { mime: string; size: number; width: number; height: number }
+  ): Promise<StoredAttachmentRecord | null> {
+    const existing = await this.prisma.attachment.findUnique({
+      where: { id: attachmentId },
+      select: { id: true, status: true },
+    });
+    if (!existing || existing.status !== "PENDING") return null;
+
+    const updated = await this.prisma.attachment.update({
+      where: { id: attachmentId },
+      data: {
+        status: "READY",
+        mime: verified.mime,
+        size: verified.size,
+        width: verified.width,
+        height: verified.height,
+      },
+      include: { room: { select: { slug: true } } },
+    });
+
+    return {
+      id: updated.id,
+      messageId: updated.messageId,
+      uploaderId: updated.uploaderId,
+      roomId: updated.room.slug,
+      key: updated.key,
+      fileName: updated.fileName,
+      mime: updated.mime,
+      size: updated.size,
+      width: updated.width,
+      height: updated.height,
+      status: updated.status,
+      createdAt: updated.createdAt.toISOString(),
+    };
+  }
+
+  async markAttachmentDeleted(attachmentId: string): Promise<void> {
+    await this.prisma.attachment.updateMany({
+      where: { id: attachmentId },
+      data: { status: "DELETED", messageId: null },
+    });
+  }
+
+  async validateAndPrepareAttachments(
+    attachmentIds: string[],
+    uploaderId: string,
+    roomId: string
+  ): Promise<ValidateAttachmentsResult> {
+    const uniqueIds = Array.from(new Set(attachmentIds));
+    if (uniqueIds.length !== attachmentIds.length) {
+      return { ok: false, error: "Duplicate attachment ID." };
+    }
+
+    const rows = await this.prisma.attachment.findMany({
+      where: { id: { in: uniqueIds } },
+      include: { room: { select: { slug: true } } },
+    });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+
+    const valid: StoredAttachmentRecord[] = [];
+    for (const id of uniqueIds) {
+      const row = byId.get(id);
+      if (!row) return { ok: false, error: "Attachment not found." };
+      if (row.uploaderId !== uploaderId) {
+        return {
+          ok: false,
+          error: "Forbidden: attachment belongs to another user.",
+        };
+      }
+      if (row.room.slug !== roomId) {
+        return { ok: false, error: "Attachment belongs to a different room." };
+      }
+      if (row.status !== "READY") {
+        return { ok: false, error: "Attachment is not ready." };
+      }
+      if (row.messageId !== null) {
+        return {
+          ok: false,
+          error: "Attachment is already linked to another message.",
+        };
+      }
+      valid.push({
+        id: row.id,
+        messageId: row.messageId,
+        uploaderId: row.uploaderId,
+        roomId: row.room.slug,
+        key: row.key,
+        fileName: row.fileName,
+        mime: row.mime,
+        size: row.size,
+        width: row.width,
+        height: row.height,
+        status: row.status,
+        createdAt: row.createdAt.toISOString(),
+      });
+    }
+
+    return { ok: true, attachments: valid };
+  }
+
+  async attachToMessage(
+    messageId: string,
+    attachmentIds: string[]
+  ): Promise<void> {
+    if (attachmentIds.length === 0) return;
+    await this.prisma.attachment.updateMany({
+      where: {
+        id: { in: attachmentIds },
+        status: "READY",
+        messageId: null,
+      },
+      data: { messageId },
+    });
+  }
+
+  async listStalePendingAttachments(
+    olderThan: Date,
+    limit: number
+  ): Promise<Array<{ id: string; key: string }>> {
+    return this.prisma.attachment.findMany({
+      where: {
+        status: "PENDING",
+        createdAt: { lt: olderThan },
+      },
+      take: limit,
+      select: { id: true, key: true },
+    });
+  }
+
+  async listDeletedAttachments(
+    limit: number
+  ): Promise<Array<{ id: string; key: string }>> {
+    return this.prisma.attachment.findMany({
+      where: { status: "DELETED" },
+      take: limit,
+      select: { id: true, key: true },
+    });
+  }
+
+  async purgeAttachmentRecord(attachmentId: string): Promise<void> {
+    await this.prisma.attachment.deleteMany({
+      where: { id: attachmentId },
+    });
   }
 
   async markReadForward(

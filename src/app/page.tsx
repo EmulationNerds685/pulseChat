@@ -24,6 +24,7 @@ import type {
   RoomReadState,
   RoomSummary,
   RoomUnreadCount,
+  ServerConfigPayload,
   TypingUser,
   UnreadUpdatePayload,
 } from "@/types/chat";
@@ -117,6 +118,7 @@ export default function HomePage() {
   const { data: session, status, update: updateSession } = useSession();
 
   const [connected, setConnected] = useState(false);
+  const [uploadsEnabled, setUploadsEnabled] = useState(false);
   const [socketId, setSocketId] = useState<string | undefined>(undefined);
   const [currentRoomId, setCurrentRoomId] = useState("general");
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
@@ -264,6 +266,10 @@ export default function HomePage() {
       if (err.message === "Unauthorized") {
         setAuthError("Your session expired. Please sign in again.");
       }
+    };
+
+    const onServerConfig = (payload: ServerConfigPayload) => {
+      setUploadsEnabled(Boolean(payload.uploadsEnabled));
     };
 
     const onRoomsList = (list: RoomSummary[]) => {
@@ -419,6 +425,7 @@ export default function HomePage() {
               deletedAt: payload.deletedAt,
               mentionedUserIds: [],
               reactions: [],
+              attachments: [],
             };
           }
           if (m.replyTo?.id === payload.id) {
@@ -512,6 +519,7 @@ export default function HomePage() {
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     socket.on("connect_error", onConnectError);
+    socket.on("server_config", onServerConfig);
     socket.on("rooms_list", onRoomsList);
     socket.on("room_counts", onRoomCounts);
     socket.on("unread_counts", onUnreadCounts);
@@ -537,6 +545,7 @@ export default function HomePage() {
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
       socket.off("connect_error", onConnectError);
+      socket.off("server_config", onServerConfig);
       socket.off("rooms_list", onRoomsList);
       socket.off("room_counts", onRoomCounts);
       socket.off("unread_counts", onUnreadCounts);
@@ -628,7 +637,8 @@ export default function HomePage() {
       content: string,
       mentionedUserIds: string[] | undefined,
       clientId: string,
-      replyToId?: string
+      replyToId?: string,
+      attachmentIds?: string[]
     ) => {
       const parsed = sendMessageSchema.safeParse({
         content,
@@ -637,6 +647,7 @@ export default function HomePage() {
           ? { mentionedUserIds }
           : {}),
         ...(replyToId ? { replyToId } : {}),
+        ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
       });
       if (!parsed.success) {
         setNotice(formatZodError(parsed.error));
@@ -690,7 +701,12 @@ export default function HomePage() {
   );
 
   const handleSendMessage = useCallback(
-    (content: string, mentionedUserIds?: string[], replyToId?: string) => {
+    (
+      content: string,
+      mentionedUserIds?: string[],
+      replyToId?: string,
+      attachmentIds?: string[]
+    ) => {
       if (!currentUser?.id) return;
       const clientId = makeClientId();
       setMessages((prev) => {
@@ -724,10 +740,17 @@ export default function HomePage() {
             }
             : null,
           reactions: [],
+          attachments: [],
         };
         return [...prev, optimistic];
       });
-      emitMessageWithTracking(content, mentionedUserIds, clientId, replyToId);
+      emitMessageWithTracking(
+        content,
+        mentionedUserIds,
+        clientId,
+        replyToId,
+        attachmentIds
+      );
     },
     [
       currentUser?.id,
@@ -931,6 +954,7 @@ export default function HomePage() {
       readReceipts={readReceipts}
       socketId={socketId}
       connected={connected}
+      uploadsEnabled={uploadsEnabled}
       currentRoomId={currentRoomId}
       rooms={rooms}
       unreadByRoom={unreadByRoom}

@@ -11,6 +11,12 @@ enum AvatarMode {
   COLOR
 }
 
+enum AttachmentStatus {
+  PENDING
+  READY
+  DELETED
+}
+
 // Auth.js (@auth/prisma-adapter) compatible models
 model User {
   id            String     @id @default(cuid())
@@ -30,6 +36,7 @@ model User {
   messages    Message[]
   mentions    MessageMention[]
   reactions   Reaction[]
+  attachments Attachment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -87,6 +94,7 @@ model Room {
   owner       User?        @relation("RoomOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   memberships Membership[]
   messages    Message[]
+  attachments Attachment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -129,6 +137,7 @@ model Message {
   replies           Message[]        @relation("MessageReply")
   mentions          MessageMention[]
   reactions         Reaction[]
+  attachments       Attachment[]
   readByMemberships Membership[]     @relation("MembershipLastRead")
 
   @@unique([userId, clientId])
@@ -160,4 +169,27 @@ model Reaction {
 
   @@unique([messageId, userId, emoji])
   @@index([messageId])
+}
+
+model Attachment {
+  id         String           @id @default(cuid())
+  messageId  String?
+  uploaderId String
+  roomId     String
+  key        String           @unique
+  fileName   String
+  mime       String
+  size       Int
+  width      Int?
+  height     Int?
+  status     AttachmentStatus @default(PENDING)
+  createdAt  DateTime         @default(now())
+
+  message  Message? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  uploader User     @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+  room     Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@index([uploaderId, createdAt])
+  @@index([status, createdAt])
 }
