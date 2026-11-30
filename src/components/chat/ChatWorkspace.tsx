@@ -1,13 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDrawers } from "@/hooks/useDrawers";
 import { useMessageScroll } from "@/hooks/useMessageScroll";
 import { useReadReceipts } from "@/hooks/useReadReceipts";
 import { useTypingEmitter } from "@/hooks/useTypingEmitter";
+import { isOwnMessage } from "@/lib/chatUiHelpers";
 import type {
   AvatarMode,
   ChatMessage,
+  MessageReplyPreview,
   OnlineUser,
   RoomMemberSummary,
   RoomReadState,
@@ -15,9 +17,11 @@ import type {
   RoomUnreadCount,
   TypingUser,
 } from "@/types/chat";
+import { REPLY_SNIPPET_MAX_LENGTH } from "@/types/constants";
 import ChannelSidebar from "./ChannelSidebar";
 import ConnectionBanner from "./ConnectionBanner";
 import CreateRoomModal from "./CreateRoomModal";
+import DeleteMessageDialog from "./DeleteMessageDialog";
 import DeleteRoomDialog from "./DeleteRoomDialog";
 import EditRoomModal from "./EditRoomModal";
 import JumpToLatestPill from "./JumpToLatestPill";
@@ -70,8 +74,19 @@ export interface ChatWorkspaceProps {
     avatarMode: AvatarMode,
     readReceipts?: boolean
   ) => Promise<string | null>;
-  onSendMessage: (content: string, mentionedUserIds?: string[]) => void;
+  onSendMessage: (
+    content: string,
+    mentionedUserIds?: string[],
+    replyToId?: string
+  ) => void;
   onRetryMessage?: (message: ChatMessage) => void;
+  onEditMessage?: (
+    messageId: string,
+    content: string,
+    mentionedUserIds?: string[]
+  ) => Promise<string | null>;
+  onDeleteMessage?: (messageId: string) => Promise<string | null>;
+  onToggleReaction?: (messageId: string, emoji: string) => void;
   onSearchMembers?: (query: string) => void;
   onMarkRead?: (roomId: string, messageId: string) => void;
   onMarkAllRead?: () => void;
@@ -113,6 +128,9 @@ export default function ChatWorkspace({
   onUpdateProfile,
   onSendMessage,
   onRetryMessage,
+  onEditMessage,
+  onDeleteMessage,
+  onToggleReaction,
   onSearchMembers,
   onMarkRead,
   onMarkAllRead,
@@ -126,6 +144,16 @@ export default function ChatWorkspace({
   const [editingRoom, setEditingRoom] = useState(false);
   const [confirmingDeleteRoom, setConfirmingDeleteRoom] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<MessageReplyPreview | null>(null);
+  const [deletingMessage, setDeletingMessage] = useState<ChatMessage | null>(
+    null
+  );
+  const [highlightedMessageId, setHighlightedMessageId] = useState<
+    string | null
+  >(null);
+  const [selfDeleteAnnouncement, setSelfDeleteAnnouncement] = useState("");
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const announceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activeRoom = rooms.find((r) => r.id === currentRoomId);
   const isRoomOwner = Boolean(
@@ -136,7 +164,17 @@ export default function ChatWorkspace({
   useEffect(() => {
     setEditingRoom(false);
     setConfirmingDeleteRoom(false);
+    setReplyingTo(null);
+    setDeletingMessage(null);
+    setHighlightedMessageId(null);
   }, [currentRoomId]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      if (announceTimerRef.current) clearTimeout(announceTimerRef.current);
+    };
+  }, []);
 
   const {
     showRoomsDrawer,
@@ -167,7 +205,7 @@ export default function ChatWorkspace({
     onLoadMoreHistory,
   });
 
-  const noopMarkRead = useCallback(() => {}, []);
+  const noopMarkRead = useCallback(() => { }, []);
   const { checkAndMarkRead } = useReadReceipts({
     roomId: currentRoomId,
     messages,
@@ -206,6 +244,61 @@ export default function ChatWorkspace({
     capturePrependSnapshot();
     onLoadMoreHistory?.();
   }, [capturePrependSnapshot, onLoadMoreHistory]);
+
+  const handleReplyMessage = useCallback((msg: ChatMessage) => {
+    setReplyingTo({
+      id: msg.id,
+      senderName: msg.sender,
+      snippet: msg.content
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, REPLY_SNIPPET_MAX_LENGTH),
+    });
+  }, []);
+
+  const handleJumpToMessage = useCallback(
+    (messageId: string) => {
+      const container = feedRef.current;
+      if (!container) return;
+      const escaped =
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(messageId)
+          : messageId.replace(/"/g, '\\"');
+      const target = container.querySelector<HTMLElement>(
+        `[data-message-id="${escaped}"]`
+      );
+      if (!target) return;
+      const prefersReducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      target.scrollIntoView?.({
+        behavior: prefersReducedMotion ? "auto" : "smooth",
+        block: "center",
+      });
+      setHighlightedMessageId(messageId);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = setTimeout(() => {
+        setHighlightedMessageId(null);
+      }, 1500);
+    },
+    [feedRef]
+  );
+
+  const handleConfirmDeleteMessage = useCallback(
+    async (messageId: string): Promise<string | null> => {
+      if (!onDeleteMessage) return "Deleting messages is not available.";
+      const err = await onDeleteMessage(messageId);
+      if (!err) {
+        setSelfDeleteAnnouncement("Message deleted");
+        if (announceTimerRef.current) clearTimeout(announceTimerRef.current);
+        announceTimerRef.current = setTimeout(() => {
+          setSelfDeleteAnnouncement("");
+        }, 1500);
+      }
+      return err;
+    },
+    [onDeleteMessage]
+  );
 
   const combinedMentionCandidates = useMemo(() => {
     const byId = new Map<string, RoomMemberSummary>();
@@ -322,8 +415,17 @@ export default function ChatWorkspace({
           unreadDividerMessageId={unreadDividerMessageId}
           readStates={readStates}
           showReadReceipts={readReceipts}
+          isRoomOwner={isRoomOwner}
+          highlightedMessageId={highlightedMessageId}
           mentionNamesById={mentionNamesById}
           onRetryMessage={onRetryMessage}
+          onReplyMessage={handleReplyMessage}
+          onEditMessage={onEditMessage}
+          onRequestDeleteMessage={
+            onDeleteMessage ? (msg) => setDeletingMessage(msg) : undefined
+          }
+          onToggleReaction={onToggleReaction}
+          onJumpToMessage={handleJumpToMessage}
           onScroll={handleCombinedScroll}
           onLoadMore={handleManualLoadMore}
         />
@@ -340,6 +442,8 @@ export default function ChatWorkspace({
             connected={connected}
             roomLabel={isPrivate ? roomName : `#${roomName}`}
             mentionCandidates={combinedMentionCandidates}
+            replyingTo={replyingTo}
+            onCancelReply={() => setReplyingTo(null)}
             onSearchMembers={onSearchMembers}
             onSendMessage={onSendMessage}
             onDraftChange={notifyDraftChange}
@@ -381,6 +485,19 @@ export default function ChatWorkspace({
         />
       )}
 
+      {onDeleteMessage && (
+        <DeleteMessageDialog
+          open={Boolean(deletingMessage)}
+          message={deletingMessage}
+          isOwnMessage={Boolean(
+            deletingMessage &&
+            isOwnMessage(deletingMessage, currentUserId, socketId)
+          )}
+          onClose={() => setDeletingMessage(null)}
+          onConfirmDelete={handleConfirmDeleteMessage}
+        />
+      )}
+
       {onUpdateProfile && (
         <ProfileModal
           open={editingProfile}
@@ -393,6 +510,10 @@ export default function ChatWorkspace({
           onUpdateProfile={onUpdateProfile}
         />
       )}
+
+      <span className="sr-only" aria-live="polite">
+        {selfDeleteAnnouncement}
+      </span>
     </div>
   );
 }

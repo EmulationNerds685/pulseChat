@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Send } from "lucide-react";
+import { CornerUpLeft, Send, X } from "lucide-react";
 import { Avatar, IconButton } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import type { RoomMemberSummary } from "@/types/chat";
+import type { MessageReplyPreview, RoomMemberSummary } from "@/types/chat";
 import {
   COMPOSER_COUNTER_THRESHOLD,
   COMPOSER_MAX_HEIGHT_PX,
@@ -16,8 +16,14 @@ export interface MessageComposerProps {
   connected: boolean;
   roomLabel: string;
   mentionCandidates?: RoomMemberSummary[];
+  replyingTo?: MessageReplyPreview | null;
+  onCancelReply?: () => void;
   onSearchMembers?: (query: string) => void;
-  onSendMessage: (content: string, mentionedUserIds?: string[]) => void;
+  onSendMessage: (
+    content: string,
+    mentionedUserIds?: string[],
+    replyToId?: string
+  ) => void;
   onDraftChange: (value: string) => void;
   onStopTyping: () => void;
 }
@@ -52,6 +58,8 @@ export default function MessageComposer({
   connected,
   roomLabel,
   mentionCandidates = [],
+  replyingTo = null,
+  onCancelReply,
   onSearchMembers,
   onSendMessage,
   onDraftChange,
@@ -97,6 +105,12 @@ export default function MessageComposer({
   useEffect(() => {
     setActiveOptionIdx(0);
   }, [mentionTrigger?.query, filteredCandidates.length]);
+
+  useEffect(() => {
+    if (replyingTo?.id) {
+      textareaRef.current?.focus();
+    }
+  }, [replyingTo?.id]);
 
   const handleChange = (value: string, selectionStart?: number | null) => {
     setDraft(value);
@@ -146,7 +160,14 @@ export default function MessageComposer({
       .map((m) => m.userId)
       .slice(0, MAX_MENTIONS_PER_MESSAGE);
 
-    if (validMentionIds.length > 0) {
+    if (replyingTo?.id) {
+      onSendMessage(
+        trimmed,
+        validMentionIds.length > 0 ? validMentionIds : undefined,
+        replyingTo.id
+      );
+      onCancelReply?.();
+    } else if (validMentionIds.length > 0) {
       onSendMessage(trimmed, validMentionIds);
     } else {
       onSendMessage(trimmed);
@@ -190,6 +211,12 @@ export default function MessageComposer({
         setMentionTrigger(null);
         return;
       }
+    }
+
+    if (e.key === "Escape" && replyingTo && onCancelReply) {
+      e.preventDefault();
+      onCancelReply();
+      return;
     }
 
     if (e.key === "Enter" && !e.shiftKey) {
@@ -262,6 +289,38 @@ export default function MessageComposer({
             : "border-warning/30 bg-surface/60"
         )}
       >
+        {replyingTo && (
+          <div className="flex items-center justify-between gap-2 border-b border-border bg-surface-raised/60 px-3 py-1.5 rounded-t-card">
+            <div className="flex items-center gap-2 min-w-0 text-xs">
+              <CornerUpLeft
+                className="h-3.5 w-3.5 text-accent-text shrink-0"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <span className="font-medium text-text">
+                  Replying to {replyingTo.senderName}
+                </span>
+                {replyingTo.snippet && (
+                  <p className="truncate text-text-muted text-2xs">
+                    {replyingTo.snippet}
+                  </p>
+                )}
+              </div>
+            </div>
+            {onCancelReply && (
+              <IconButton
+                variant="ghost"
+                aria-label="Cancel reply"
+                title="Cancel reply"
+                onClick={onCancelReply}
+                className="h-6 w-6 p-0 shrink-0"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </IconButton>
+            )}
+          </div>
+        )}
+
         <div className="flex items-end gap-2 p-2">
           <textarea
             ref={textareaRef}

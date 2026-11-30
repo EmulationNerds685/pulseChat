@@ -1,7 +1,9 @@
 import type {
   AuthenticatedUser,
   ChatMessage,
+  MessageReplyPreview,
   OnlineUser,
+  ReactionSummary,
   RoomCounts,
   RoomMemberSummary,
   RoomReadState,
@@ -10,7 +12,29 @@ import type {
   TypingUser,
   UserRecord,
 } from "../types/chat";
+import {
+  MAX_DISTINCT_REACTIONS_PER_MESSAGE,
+  REPLY_SNIPPET_MAX_LENGTH,
+} from "../types/constants";
 import { InMemoryPresenceStore, type ChatPresenceStore } from "./presence";
+
+export function buildReplyPreview(target: {
+  id: string;
+  senderName: string;
+  content: string;
+  deletedAt?: string | Date | null;
+}): MessageReplyPreview {
+  const isDeleted = Boolean(target.deletedAt);
+  const snippet = isDeleted
+    ? ""
+    : target.content.replace(/\s+/g, " ").trim().slice(0, REPLY_SNIPPET_MAX_LENGTH);
+  return {
+    id: target.id,
+    senderName: target.senderName,
+    snippet,
+    ...(isDeleted ? { deleted: true } : {}),
+  };
+}
 
 export interface RoomRecord {
   id: string;
@@ -32,6 +56,35 @@ export interface MarkReadResult {
   lastReadMessageId: string;
   readAt: string;
 }
+
+export interface MessageLookupRecord {
+  id: string;
+  roomId: string;
+  userId?: string;
+  senderName: string;
+  content: string;
+  type: "message" | "system";
+  deletedAt: string | null;
+}
+
+export type EditMessageResult =
+  | { ok: true; roomId: string; message: ChatMessage }
+  | { ok: false; error: string };
+
+export type SoftDeleteMessageResult =
+  | { ok: true; roomId: string; deletedAt: string }
+  | { ok: false; error: string };
+
+export type ToggleReactionResult =
+  | {
+      ok: true;
+      roomId: string;
+      emoji: string;
+      count: number;
+      reacted: boolean;
+      userIds: string[];
+    }
+  | { ok: false; error: string };
 
 export interface ChatStateStore {
   registerUserProfile?(user: AuthenticatedUser): void;
@@ -65,9 +118,25 @@ export interface ChatStateStore {
     roomId: string,
     msg: ChatMessage
   ): Promise<{ message: ChatMessage; created: boolean }>;
+  getMessageById(messageId: string): Promise<MessageLookupRecord | null>;
+  editMessage(
+    messageId: string,
+    editorUserId: string,
+    content: string,
+    mentionedUserIds: string[]
+  ): Promise<EditMessageResult>;
+  softDeleteMessage(
+    messageId: string,
+    actorUserId: string
+  ): Promise<SoftDeleteMessageResult>;
+  toggleReaction(
+    messageId: string,
+    userId: string,
+    emoji: string
+  ): Promise<ToggleReactionResult>;
   getRoomHistory(
     roomId: string,
-    options?: { limit?: number; beforeId?: string }
+    options?: { limit?: number; beforeId?: string; viewerUserId?: string }
   ): Promise<RoomHistoryPage>;
 
   markReadForward(
@@ -148,6 +217,11 @@ export class InMemoryChatStateStore implements ChatStateStore {
   >();
   private readonly userProfiles = new Map<string, AuthenticatedUser>();
   private readonly messagesByClientKey = new Map<string, ChatMessage>();
+  // messageId -> Map<emoji, Set<userId>>
+  private readonly reactionsByMessage = new Map<
+    string,
+    Map<string, Set<string>>
+  >();
   private readonly lastRoomByUser = new Map<string, string>();
   private readonly presence: ChatPresenceStore;
 
@@ -392,9 +466,196 @@ export class InMemoryChatStateStore implements ChatStateStore {
     return { message: msg, created: true };
   }
 
+  private findMessageInRooms(
+    messageId: string
+  ): { room: RoomRecord; message: ChatMessage; index: number } | null {
+    for (const room of this.rooms.values()) {
+      const index = room.messages.findIndex((m) => m.id === messageId);
+      if (index !== -1) {
+        return { room, message: room.messages[index], index };
+      }
+    }
+    return null;
+  }
+
+  private getAggregatedReactions(
+    messageId: string,
+    viewerUserId?: string
+  ): ReactionSummary[] {
+    const emojiMap = this.reactionsByMessage.get(messageId);
+    if (!emojiMap || emojiMap.size === 0) return [];
+    const summaries: ReactionSummary[] = [];
+    for (const [emoji, users] of emojiMap.entries()) {
+      if (users.size > 0) {
+        summaries.push({
+          emoji,
+          count: users.size,
+          reactedByMe: Boolean(viewerUserId && users.has(viewerUserId)),
+        });
+      }
+    }
+    return summaries;
+  }
+
+  private serializeMessage(
+    room: RoomRecord,
+    msg: ChatMessage,
+    viewerUserId?: string
+  ): ChatMessage {
+    let replyTo: MessageReplyPreview | null | undefined = msg.replyTo;
+    if (msg.replyToId) {
+      const target = room.messages.find((m) => m.id === msg.replyToId);
+      if (target) {
+        replyTo = buildReplyPreview({
+          id: target.id,
+          senderName: target.sender,
+          content: target.content,
+          deletedAt: target.deletedAt,
+        });
+      }
+    }
+    const isDeleted = Boolean(msg.deletedAt);
+    return {
+      ...msg,
+      content: isDeleted ? "" : msg.content,
+      mentionedUserIds: isDeleted ? [] : (msg.mentionedUserIds ?? []),
+      replyTo: replyTo ?? null,
+      reactions: isDeleted
+        ? []
+        : this.getAggregatedReactions(msg.id, viewerUserId),
+    };
+  }
+
+  async getMessageById(messageId: string): Promise<MessageLookupRecord | null> {
+    const found = this.findMessageInRooms(messageId);
+    if (!found) return null;
+    const { room, message } = found;
+    return {
+      id: message.id,
+      roomId: room.id,
+      userId: message.userId,
+      senderName: message.sender,
+      content: message.deletedAt ? "" : message.content,
+      type: message.type,
+      deletedAt: message.deletedAt ?? null,
+    };
+  }
+
+  async editMessage(
+    messageId: string,
+    editorUserId: string,
+    content: string,
+    mentionedUserIds: string[]
+  ): Promise<EditMessageResult> {
+    const found = this.findMessageInRooms(messageId);
+    if (!found) return { ok: false, error: "Message not found." };
+    const { room, message } = found;
+    if (message.type !== "message") {
+      return { ok: false, error: "System messages cannot be edited." };
+    }
+    if (message.deletedAt) {
+      return { ok: false, error: "Deleted messages cannot be edited." };
+    }
+    if (message.userId !== editorUserId) {
+      return { ok: false, error: "Forbidden: only the author can edit this message." };
+    }
+
+    message.content = content;
+    message.editedAt = new Date().toISOString();
+    message.mentionedUserIds = mentionedUserIds;
+
+    return {
+      ok: true,
+      roomId: room.id,
+      message: this.serializeMessage(room, message, editorUserId),
+    };
+  }
+
+  async softDeleteMessage(
+    messageId: string,
+    actorUserId: string
+  ): Promise<SoftDeleteMessageResult> {
+    const found = this.findMessageInRooms(messageId);
+    if (!found) return { ok: false, error: "Message not found." };
+    const { room, message } = found;
+    if (message.type !== "message") {
+      return { ok: false, error: "System messages cannot be deleted." };
+    }
+
+    const isAuthor = message.userId === actorUserId;
+    const isRoomOwner = Boolean(room.ownerId && room.ownerId === actorUserId);
+    if (!isAuthor && !isRoomOwner) {
+      return {
+        ok: false,
+        error: "Forbidden: only the author or room owner can delete this message.",
+      };
+    }
+
+    const deletedAt = message.deletedAt ?? new Date().toISOString();
+    message.deletedAt = deletedAt;
+    message.content = "";
+    message.mentionedUserIds = [];
+    this.reactionsByMessage.delete(messageId);
+
+    return { ok: true, roomId: room.id, deletedAt };
+  }
+
+  async toggleReaction(
+    messageId: string,
+    userId: string,
+    emoji: string
+  ): Promise<ToggleReactionResult> {
+    const found = this.findMessageInRooms(messageId);
+    if (!found) return { ok: false, error: "Message not found." };
+    const { room, message } = found;
+    if (message.type !== "message" || message.deletedAt) {
+      return { ok: false, error: "Cannot react to this message." };
+    }
+
+    let emojiMap = this.reactionsByMessage.get(messageId);
+    if (!emojiMap) {
+      emojiMap = new Map<string, Set<string>>();
+      this.reactionsByMessage.set(messageId, emojiMap);
+    }
+
+    let users = emojiMap.get(emoji);
+    if (!users) {
+      const distinctActive = Array.from(emojiMap.values()).filter(
+        (s) => s.size > 0
+      ).length;
+      if (distinctActive >= MAX_DISTINCT_REACTIONS_PER_MESSAGE) {
+        return {
+          ok: false,
+          error: `At most ${MAX_DISTINCT_REACTIONS_PER_MESSAGE} distinct reactions are allowed per message.`,
+        };
+      }
+      users = new Set<string>();
+      emojiMap.set(emoji, users);
+    }
+
+    let reacted: boolean;
+    if (users.has(userId)) {
+      users.delete(userId);
+      reacted = false;
+      if (users.size === 0) emojiMap.delete(emoji);
+    } else {
+      users.add(userId);
+      reacted = true;
+    }
+
+    return {
+      ok: true,
+      roomId: room.id,
+      emoji,
+      count: users.size,
+      reacted,
+      userIds: Array.from(users).slice(0, 5),
+    };
+  }
+
   async getRoomHistory(
     roomId: string,
-    options: { limit?: number; beforeId?: string } = {}
+    options: { limit?: number; beforeId?: string; viewerUserId?: string } = {}
   ): Promise<RoomHistoryPage> {
     const room = this.rooms.get(roomId);
     if (!room) {
@@ -417,7 +678,10 @@ export class InMemoryChatStateStore implements ChatStateStore {
     }
 
     const startIndex = Math.max(0, endIndex - limit);
-    const messages = all.slice(startIndex, endIndex);
+    const rawSlice = all.slice(startIndex, endIndex);
+    const messages = rawSlice.map((m) =>
+      this.serializeMessage(room, m, options.viewerUserId)
+    );
     const hasMore = startIndex > 0;
     const nextCursor = hasMore && messages.length > 0 ? messages[0].id : null;
 
@@ -507,6 +771,7 @@ export class InMemoryChatStateStore implements ChatStateStore {
       for (let i = startIdx; i < room.messages.length; i++) {
         const msg = room.messages[i];
         if (msg.type !== "message") continue;
+        if (msg.deletedAt) continue;
         if (msg.userId === userId) continue;
         if (
           !membership.lastReadMessageId &&

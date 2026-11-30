@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
+import DeleteMessageDialog from "@/components/chat/DeleteMessageDialog";
 import JumpToLatestPill from "@/components/chat/JumpToLatestPill";
 import MessageComposer from "@/components/chat/MessageComposer";
 import MessageFeed from "@/components/chat/MessageFeed";
@@ -10,11 +11,12 @@ import { cn } from "@/lib/cn";
 import type {
   ChatMessage,
   MessageDeliveryStatus,
+  MessageReplyPreview,
   RoomMemberSummary,
   RoomReadState,
   TypingUser,
 } from "@/types/chat";
-import { MAX_MESSAGE_LENGTH } from "@/types/constants";
+import { MAX_MESSAGE_LENGTH, REPLY_SNIPPET_MAX_LENGTH } from "@/types/constants";
 
 const CURRENT_USER_ID = "dev-user-me";
 
@@ -154,6 +156,56 @@ function buildMockMessages(): ChatMessage[] {
       content: "Looks super clean! Checking grouped own bubbles right now.",
       roomId: "design-critique",
       timestamp: todayAt(9, 15),
+      editedAt: todayAt(9, 16),
+      reactions: [
+        { emoji: "👍", count: 3, reactedByMe: true },
+        { emoji: "🎉", count: 1, reactedByMe: false },
+      ],
+    },
+    {
+      id: "m-today-deleted",
+      type: "message",
+      sender: "Sarah Chen",
+      userId: "u-sarah",
+      avatarColor: "#06b6d4",
+      content: "",
+      deletedAt: todayAt(9, 16),
+      roomId: "design-critique",
+      timestamp: todayAt(9, 15),
+    },
+    {
+      id: "m-today-reply",
+      type: "message",
+      sender: "Maya Lin",
+      userId: "u-maya",
+      avatarColor: "#ec4899",
+      content: "Replying directly to the code snippet above — looks ready to ship!",
+      replyToId: "m-today-1",
+      replyTo: {
+        id: "m-today-1",
+        senderName: "Sarah Chen",
+        snippet: "Here is the pure parser snippet we reviewed:",
+      },
+      reactions: [{ emoji: "❤️", count: 2, reactedByMe: false }],
+      roomId: "design-critique",
+      timestamp: todayAt(9, 16),
+    },
+    {
+      id: "m-today-reply-deleted",
+      type: "message",
+      sender: "You",
+      userId: CURRENT_USER_ID,
+      avatarColor: "#6366f1",
+      content: "This quote points to a message that was deleted.",
+      replyToId: "m-today-deleted",
+      replyTo: {
+        id: "m-today-deleted",
+        senderName: "Sarah Chen",
+        snippet: "",
+        deleted: true,
+      },
+      roomId: "design-critique",
+      timestamp: todayAt(9, 16),
     },
     {
       id: "m-today-4",
@@ -217,29 +269,142 @@ export default function ChatShowcase() {
   const [readerCount, setReaderCount] = useState<number>(2);
   const [receiptsOn, setReceiptsOn] = useState(true);
   const [showUnreadDivider, setShowUnreadDivider] = useState(true);
+  const [isRoomOwner, setIsRoomOwner] = useState(true);
+  const [replyingTo, setReplyingTo] = useState<MessageReplyPreview | null>(null);
+  const [deletingMessage, setDeletingMessage] = useState<ChatMessage | null>(
+    null
+  );
+  const [highlightedMessageId, setHighlightedMessageId] = useState<
+    string | null
+  >(null);
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const handleSendMessage = useCallback(
-    (content: string, mentionedUserIds?: string[]) => {
-      const next: ChatMessage = {
-        id: `dev-msg-${Date.now()}`,
-        type: "message",
-        sender: "You",
-        userId: CURRENT_USER_ID,
-        avatarColor: "#6366f1",
-        mentionedUserIds,
-        deliveryStatus,
-        content,
-        roomId: "design-critique",
-        timestamp: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, next]);
+    (content: string, mentionedUserIds?: string[], replyToId?: string) => {
+      setMessages((prev) => {
+        const target = replyToId
+          ? prev.find((m) => m.id === replyToId)
+          : undefined;
+        const next: ChatMessage = {
+          id: `dev-msg-${Date.now()}`,
+          type: "message",
+          sender: "You",
+          userId: CURRENT_USER_ID,
+          avatarColor: "#6366f1",
+          mentionedUserIds,
+          deliveryStatus,
+          content,
+          roomId: "design-critique",
+          timestamp: new Date().toISOString(),
+          replyToId: replyToId ?? null,
+          replyTo: target
+            ? {
+                id: target.id,
+                senderName: target.sender,
+                snippet: target.content
+                  .replace(/\s+/g, " ")
+                  .trim()
+                  .slice(0, REPLY_SNIPPET_MAX_LENGTH),
+              }
+            : null,
+          reactions: [],
+        };
+        return [...prev, next];
+      });
       setFeedMode("populated");
     },
     [deliveryStatus]
   );
+
+  const handleEditMessage = useCallback(
+    async (
+      messageId: string,
+      content: string,
+      mentionedUserIds?: string[]
+    ): Promise<string | null> => {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                content,
+                editedAt: new Date().toISOString(),
+                mentionedUserIds: mentionedUserIds ?? m.mentionedUserIds,
+              }
+            : m
+        )
+      );
+      return null;
+    },
+    []
+  );
+
+  const handleConfirmDelete = useCallback(
+    async (messageId: string): Promise<string | null> => {
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id === messageId) {
+            return {
+              ...m,
+              content: "",
+              deletedAt: new Date().toISOString(),
+              mentionedUserIds: [],
+              reactions: [],
+            };
+          }
+          if (m.replyTo?.id === messageId) {
+            return {
+              ...m,
+              replyTo: { ...m.replyTo, snippet: "", deleted: true },
+            };
+          }
+          return m;
+        })
+      );
+      return null;
+    },
+    []
+  );
+
+  const handleToggleReaction = useCallback(
+    (messageId: string, emoji: string) => {
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== messageId) return m;
+          const existing = m.reactions ?? [];
+          const found = existing.find((r) => r.emoji === emoji);
+          const nextReactions = !found
+            ? [...existing, { emoji, count: 1, reactedByMe: true }]
+            : found.reactedByMe
+              ? found.count <= 1
+                ? existing.filter((r) => r.emoji !== emoji)
+                : existing.map((r) =>
+                    r.emoji === emoji
+                      ? { ...r, count: r.count - 1, reactedByMe: false }
+                      : r
+                  )
+              : existing.map((r) =>
+                  r.emoji === emoji
+                    ? { ...r, count: r.count + 1, reactedByMe: true }
+                    : r
+                );
+          return { ...m, reactions: nextReactions };
+        })
+      );
+    },
+    []
+  );
+
+  const handleJumpToMessage = useCallback((messageId: string) => {
+    const el = feedRef.current?.querySelector<HTMLElement>(
+      `[data-message-id="${messageId}"]`
+    );
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedMessageId(messageId);
+    setTimeout(() => setHighlightedMessageId(null), 1500);
+  }, []);
 
   const decoratedMessages = messages.map((m, idx) => {
     if (m.id === "m-today-4") {
@@ -374,6 +539,13 @@ export default function ChatShowcase() {
           >
             Unread Divider: {showUnreadDivider ? "On" : "Off"}
           </Button>
+          <Button
+            size="sm"
+            variant={isRoomOwner ? "primary" : "secondary"}
+            onClick={() => setIsRoomOwner((v) => !v)}
+          >
+            Owner Mod: {isRoomOwner ? "On" : "Off"}
+          </Button>
         </div>
       </header>
 
@@ -397,8 +569,24 @@ export default function ChatShowcase() {
             unreadDividerMessageId={showUnreadDivider ? "m-today-6" : null}
             readStates={mockReadStates}
             showReadReceipts={receiptsOn}
+            isRoomOwner={isRoomOwner}
+            highlightedMessageId={highlightedMessageId}
             mentionNamesById={MOCK_MENTION_NAMES}
             onRetryMessage={() => setDeliveryStatus("sent")}
+            onReplyMessage={(msg) =>
+              setReplyingTo({
+                id: msg.id,
+                senderName: msg.sender,
+                snippet: msg.content
+                  .replace(/\s+/g, " ")
+                  .trim()
+                  .slice(0, REPLY_SNIPPET_MAX_LENGTH),
+              })
+            }
+            onEditMessage={handleEditMessage}
+            onRequestDeleteMessage={(msg) => setDeletingMessage(msg)}
+            onToggleReaction={handleToggleReaction}
+            onJumpToMessage={handleJumpToMessage}
             onScroll={() => {}}
             onLoadMore={() => {}}
           />
@@ -416,6 +604,8 @@ export default function ChatShowcase() {
               connected={connected}
               roomLabel={isPrivate ? roomName : `#${roomName}`}
               mentionCandidates={MOCK_MENTION_MEMBERS}
+              replyingTo={replyingTo}
+              onCancelReply={() => setReplyingTo(null)}
               onSendMessage={handleSendMessage}
               onDraftChange={() => {}}
               onStopTyping={() => {}}
@@ -423,6 +613,14 @@ export default function ChatShowcase() {
           </div>
         </div>
       </div>
+
+      <DeleteMessageDialog
+        open={Boolean(deletingMessage)}
+        message={deletingMessage}
+        isOwnMessage={deletingMessage?.userId === CURRENT_USER_ID}
+        onClose={() => setDeletingMessage(null)}
+        onConfirmDelete={handleConfirmDelete}
+      />
     </div>
   );
 }

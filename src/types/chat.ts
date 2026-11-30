@@ -1,7 +1,9 @@
 import type { z } from "zod";
 import type {
   createRoomSchema,
+  deleteMessageSchema,
   deleteRoomSchema,
+  editMessageSchema,
   editRoomSchema,
   joinRoomSchema,
   loadMoreHistorySchema,
@@ -9,6 +11,7 @@ import type {
   markReadSchema,
   roomMembersSchema,
   sendMessageSchema,
+  toggleReactionSchema,
   updateProfileSchema,
 } from "./schemas";
 
@@ -26,6 +29,19 @@ export interface AuthenticatedUser {
   lastRoomId?: string | null;
 }
 
+export interface ReactionSummary {
+  emoji: string;
+  count: number;
+  reactedByMe: boolean;
+}
+
+export interface MessageReplyPreview {
+  id: string;
+  senderName: string;
+  snippet: string;
+  deleted?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   type: "message" | "system";
@@ -38,6 +54,11 @@ export interface ChatMessage {
   avatarMode?: AvatarMode;
   mentionedUserIds?: string[];
   deliveryStatus?: MessageDeliveryStatus;
+  editedAt?: string | null;
+  deletedAt?: string | null;
+  replyToId?: string | null;
+  replyTo?: MessageReplyPreview | null;
+  reactions?: ReactionSummary[];
   content: string;
   roomId: string;
   timestamp: string;
@@ -198,10 +219,62 @@ export interface RoomMembersAck {
   error?: string;
 }
 
+export type EditMessagePayload = z.input<typeof editMessageSchema>;
+
+export interface EditMessageAck {
+  ok: boolean;
+  message?: ChatMessage;
+  error?: string;
+}
+
+export interface MessageUpdatedPayload {
+  roomId: string;
+  id: string;
+  content: string;
+  editedAt: string;
+  mentionedUserIds: string[];
+}
+
+export type DeleteMessagePayload = z.input<typeof deleteMessageSchema>;
+
+export interface DeleteMessageAck {
+  ok: boolean;
+  error?: string;
+}
+
+export interface MessageDeletedPayload {
+  roomId: string;
+  id: string;
+  deletedAt: string;
+  deletedBy: string;
+}
+
+export type ToggleReactionPayload = z.input<typeof toggleReactionSchema>;
+
+export interface ToggleReactionAck {
+  ok: boolean;
+  count?: number;
+  reacted?: boolean;
+  error?: string;
+}
+
+export interface ReactionUpdatePayload {
+  roomId: string;
+  messageId: string;
+  emoji: string;
+  count: number;
+  userIds: string[];
+  actorUserId: string;
+  reacted: boolean;
+}
+
 export type UpdateProfilePayload = z.input<typeof updateProfileSchema>;
 
 export type RateLimitedEvent =
   | "send_message"
+  | "edit_message"
+  | "delete_message"
+  | "toggle_reaction"
   | "create_room"
   | "edit_room"
   | "delete_room"
@@ -230,6 +303,9 @@ export interface ServerToClientEvents {
   unread_counts: (counts: RoomUnreadCount[]) => void;
   unread_update: (payload: UnreadUpdatePayload) => void;
   read_update: (payload: ReadUpdatePayload) => void;
+  message_updated: (payload: MessageUpdatedPayload) => void;
+  message_deleted: (payload: MessageDeletedPayload) => void;
+  reaction_update: (payload: ReactionUpdatePayload) => void;
 }
 
 export interface ClientToServerEvents {
@@ -252,6 +328,18 @@ export interface ClientToServerEvents {
   send_message: (
     payload: SendMessagePayload,
     ack?: (res: SendMessageAck) => void
+  ) => void;
+  edit_message: (
+    payload: EditMessagePayload,
+    ack?: (res: EditMessageAck) => void
+  ) => void;
+  delete_message: (
+    payload: DeleteMessagePayload,
+    ack?: (res: DeleteMessageAck) => void
+  ) => void;
+  toggle_reaction: (
+    payload: ToggleReactionPayload,
+    ack?: (res: ToggleReactionAck) => void
   ) => void;
   load_more_history: (
     payload: LoadMoreHistoryPayload,

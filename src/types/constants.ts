@@ -18,3 +18,15 @@ export const MAX_MENTIONS_PER_MESSAGE = 10;
 export const MAX_ROOM_MEMBERS_QUERY_LIMIT = 8;
 export const MARK_READ_THROTTLE_MS = 2000;
 export const SEND_ACK_TIMEOUT_MS = 10_000;
+export const ALLOWED_REACTION_EMOJIS = [
+  "👍",
+  "❤️",
+  "😂",
+  "🎉",
+  "😮",
+  "😢",
+  "🙏",
+  "👀",
+] as const;
+export const MAX_DISTINCT_REACTIONS_PER_MESSAGE = 10;
+export const REPLY_SNIPPET_MAX_LENGTH = 100;

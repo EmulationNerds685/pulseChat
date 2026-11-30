@@ -26,6 +26,9 @@ export interface ChatRateLimiter {
 
 export const DEFAULT_RATE_LIMITS: RateLimitConfigMap = {
   send_message: { points: 10, duration: 10 },
+  edit_message: { points: 10, duration: 30 },
+  delete_message: { points: 10, duration: 30 },
+  toggle_reaction: { points: 30, duration: 10 },
   create_room: { points: 3, duration: 60 },
   edit_room: { points: 5, duration: 60 },
   delete_room: { points: 3, duration: 60 },
@@ -39,6 +42,9 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfigMap = {
 
 const ALL_EVENTS: RateLimitedEvent[] = [
   "send_message",
+  "edit_message",
+  "delete_message",
+  "toggle_reaction",
   "create_room",
   "edit_room",
   "delete_room",

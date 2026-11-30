@@ -12,8 +12,12 @@ import WorkspaceSkeleton from "@/components/chat/WorkspaceSkeleton";
 import type {
   AvatarMode,
   ChatMessage,
+  MessageDeletedPayload,
+  MessageUpdatedPayload,
   OnlineUser,
   RateLimitedPayload,
+  ReactionSummary,
+  ReactionUpdatePayload,
   ReadUpdatePayload,
   RoomCounts,
   RoomMemberSummary,
@@ -26,11 +30,13 @@ import type {
 import {
   formatZodError,
   sendMessageSchema,
+  toggleReactionSchema,
   updateProfileSchema,
 } from "@/types/schemas";
 import {
   MAX_ROOM_MEMBERS_QUERY_LIMIT,
   PROFILE_RECONNECT_DELAY_MS,
+  REPLY_SNIPPET_MAX_LENGTH,
   SEND_ACK_TIMEOUT_MS,
 } from "@/types/constants";
 
@@ -51,11 +57,60 @@ function findFirstUnreadMessageId(
   if (idx === -1) return null;
   for (let i = idx + 1; i < history.length; i++) {
     const m = history[i];
-    if (m.type === "message" && m.userId !== currentUserId) {
+    if (m.type === "message" && !m.deletedAt && m.userId !== currentUserId) {
       return m.id;
     }
   }
   return null;
+}
+
+function applyOptimisticReaction(
+  reactions: ReactionSummary[],
+  emoji: string
+): ReactionSummary[] {
+  const existing = reactions.find((r) => r.emoji === emoji);
+  if (!existing) {
+    return [...reactions, { emoji, count: 1, reactedByMe: true }];
+  }
+  if (existing.reactedByMe) {
+    if (existing.count <= 1) {
+      return reactions.filter((r) => r.emoji !== emoji);
+    }
+    return reactions.map((r) =>
+      r.emoji === emoji
+        ? { ...r, count: r.count - 1, reactedByMe: false }
+        : r
+    );
+  }
+  return reactions.map((r) =>
+    r.emoji === emoji ? { ...r, count: r.count + 1, reactedByMe: true } : r
+  );
+}
+
+function applyReactionUpdate(
+  reactions: ReactionSummary[],
+  payload: ReactionUpdatePayload,
+  currentUserId: string
+): ReactionSummary[] {
+  if (payload.count <= 0) {
+    return reactions.filter((r) => r.emoji !== payload.emoji);
+  }
+  const idx = reactions.findIndex((r) => r.emoji === payload.emoji);
+  const nextReactedByMe =
+    payload.actorUserId === currentUserId
+      ? payload.reacted
+      : (reactions[idx]?.reactedByMe ?? false);
+  const nextEntry: ReactionSummary = {
+    emoji: payload.emoji,
+    count: payload.count,
+    reactedByMe: nextReactedByMe,
+  };
+  if (idx === -1) {
+    return [...reactions, nextEntry];
+  }
+  const copy = [...reactions];
+  copy[idx] = nextEntry;
+  return copy;
 }
 
 export default function HomePage() {
@@ -337,6 +392,68 @@ export default function HomePage() {
       }
     };
 
+    const onMessageUpdated = (payload: MessageUpdatedPayload) => {
+      if (payload.roomId !== currentRoomRef.current) return;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === payload.id
+            ? {
+              ...m,
+              content: payload.content,
+              editedAt: payload.editedAt,
+              mentionedUserIds: payload.mentionedUserIds,
+            }
+            : m
+        )
+      );
+    };
+
+    const onMessageDeleted = (payload: MessageDeletedPayload) => {
+      if (payload.roomId !== currentRoomRef.current) return;
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id === payload.id) {
+            return {
+              ...m,
+              content: "",
+              deletedAt: payload.deletedAt,
+              mentionedUserIds: [],
+              reactions: [],
+            };
+          }
+          if (m.replyTo?.id === payload.id) {
+            return {
+              ...m,
+              replyTo: {
+                ...m.replyTo,
+                snippet: "",
+                deleted: true,
+              },
+            };
+          }
+          return m;
+        })
+      );
+    };
+
+    const onReactionUpdate = (payload: ReactionUpdatePayload) => {
+      if (payload.roomId !== currentRoomRef.current) return;
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === payload.messageId
+            ? {
+              ...m,
+              reactions: applyReactionUpdate(
+                m.reactions ?? [],
+                payload,
+                userId
+              ),
+            }
+            : m
+        )
+      );
+    };
+
     const onReadUpdate = (payload: ReadUpdatePayload) => {
       if (payload.roomId !== currentRoomRef.current) return;
       if (payload.userId === userId) return;
@@ -401,6 +518,9 @@ export default function HomePage() {
     socket.on("unread_update", onUnreadUpdate);
     socket.on("room_history", onRoomHistory);
     socket.on("new_message", onNewMessage);
+    socket.on("message_updated", onMessageUpdated);
+    socket.on("message_deleted", onMessageDeleted);
+    socket.on("reaction_update", onReactionUpdate);
     socket.on("read_update", onReadUpdate);
     socket.on("room_users", onRoomUsers);
     socket.on("typing_update", onTypingUpdate);
@@ -423,6 +543,9 @@ export default function HomePage() {
       socket.off("unread_update", onUnreadUpdate);
       socket.off("room_history", onRoomHistory);
       socket.off("new_message", onNewMessage);
+      socket.off("message_updated", onMessageUpdated);
+      socket.off("message_deleted", onMessageDeleted);
+      socket.off("reaction_update", onReactionUpdate);
       socket.off("read_update", onReadUpdate);
       socket.off("room_users", onRoomUsers);
       socket.off("typing_update", onTypingUpdate);
@@ -504,7 +627,8 @@ export default function HomePage() {
     (
       content: string,
       mentionedUserIds: string[] | undefined,
-      clientId: string
+      clientId: string,
+      replyToId?: string
     ) => {
       const parsed = sendMessageSchema.safeParse({
         content,
@@ -512,6 +636,7 @@ export default function HomePage() {
         ...(mentionedUserIds && mentionedUserIds.length > 0
           ? { mentionedUserIds }
           : {}),
+        ...(replyToId ? { replyToId } : {}),
       });
       if (!parsed.success) {
         setNotice(formatZodError(parsed.error));
@@ -565,27 +690,44 @@ export default function HomePage() {
   );
 
   const handleSendMessage = useCallback(
-    (content: string, mentionedUserIds?: string[]) => {
+    (content: string, mentionedUserIds?: string[], replyToId?: string) => {
       if (!currentUser?.id) return;
       const clientId = makeClientId();
-      const optimistic: ChatMessage = {
-        id: `optimistic-${clientId}`,
-        type: "message",
-        sender: username,
-        senderId: socketId,
-        userId: currentUser.id,
-        clientId,
-        avatarColor,
-        avatarImage: currentUser.image ?? null,
-        avatarMode,
-        mentionedUserIds,
-        deliveryStatus: "sending",
-        content,
-        roomId: currentRoomRef.current,
-        timestamp: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, optimistic]);
-      emitMessageWithTracking(content, mentionedUserIds, clientId);
+      setMessages((prev) => {
+        const replyTarget = replyToId
+          ? prev.find((m) => m.id === replyToId)
+          : undefined;
+        const optimistic: ChatMessage = {
+          id: `optimistic-${clientId}`,
+          type: "message",
+          sender: username,
+          senderId: socketId,
+          userId: currentUser.id,
+          clientId,
+          avatarColor,
+          avatarImage: currentUser.image ?? null,
+          avatarMode,
+          mentionedUserIds,
+          deliveryStatus: "sending",
+          content,
+          roomId: currentRoomRef.current,
+          timestamp: new Date().toISOString(),
+          replyToId: replyToId ?? null,
+          replyTo: replyTarget
+            ? {
+              id: replyTarget.id,
+              senderName: replyTarget.sender,
+              snippet: replyTarget.content
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, REPLY_SNIPPET_MAX_LENGTH),
+            }
+            : null,
+          reactions: [],
+        };
+        return [...prev, optimistic];
+      });
+      emitMessageWithTracking(content, mentionedUserIds, clientId, replyToId);
     },
     [
       currentUser?.id,
@@ -611,10 +753,92 @@ export default function HomePage() {
       emitMessageWithTracking(
         failedMsg.content,
         failedMsg.mentionedUserIds,
-        clientId
+        clientId,
+        failedMsg.replyToId ?? undefined
       );
     },
     [emitMessageWithTracking]
+  );
+
+  const handleEditMessage = useCallback(
+    (
+      messageId: string,
+      content: string,
+      mentionedUserIds?: string[]
+    ): Promise<string | null> => {
+      return new Promise((resolve) => {
+        getSocket().emit(
+          "edit_message",
+          {
+            messageId,
+            content,
+            ...(mentionedUserIds ? { mentionedUserIds } : {}),
+          },
+          (res) => {
+            if (res?.ok) {
+              resolve(null);
+            } else {
+              resolve(res?.error || "Could not edit message.");
+            }
+          }
+        );
+      });
+    },
+    []
+  );
+
+  const handleDeleteMessage = useCallback(
+    (messageId: string): Promise<string | null> => {
+      return new Promise((resolve) => {
+        getSocket().emit("delete_message", { messageId }, (res) => {
+          if (res?.ok) {
+            resolve(null);
+          } else {
+            resolve(res?.error || "Could not delete message.");
+          }
+        });
+      });
+    },
+    []
+  );
+
+  const handleToggleReaction = useCallback(
+    (messageId: string, emoji: string) => {
+      const parsed = toggleReactionSchema.safeParse({ messageId, emoji });
+      if (!parsed.success) {
+        setNotice(formatZodError(parsed.error));
+        return;
+      }
+
+      let previousReactions: ReactionSummary[] | undefined;
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== messageId) return m;
+          previousReactions = m.reactions ?? [];
+          return {
+            ...m,
+            reactions: applyOptimisticReaction(previousReactions, emoji),
+          };
+        })
+      );
+
+      getSocket().emit("toggle_reaction", parsed.data, (res) => {
+        if (!res?.ok) {
+          if (previousReactions !== undefined) {
+            const rollback = previousReactions;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === messageId ? { ...m, reactions: rollback } : m
+              )
+            );
+          }
+          if (res?.error) {
+            setNotice(res.error);
+          }
+        }
+      });
+    },
+    []
   );
 
   const handleSearchMembers = useCallback((query: string) => {
@@ -729,6 +953,9 @@ export default function HomePage() {
       onUpdateProfile={handleUpdateProfile}
       onSendMessage={handleSendMessage}
       onRetryMessage={handleRetryMessage}
+      onEditMessage={handleEditMessage}
+      onDeleteMessage={handleDeleteMessage}
+      onToggleReaction={handleToggleReaction}
       onSearchMembers={handleSearchMembers}
       onMarkRead={handleMarkRead}
       onMarkAllRead={handleMarkAllRead}

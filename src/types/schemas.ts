@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  ALLOWED_REACTION_EMOJIS,
   MAX_MENTIONS_PER_MESSAGE,
   MAX_MESSAGE_LENGTH,
   MAX_ROOM_DESCRIPTION_LENGTH,
@@ -86,6 +87,7 @@ export const sendMessageSchema = z.object({
       `Message must be at most ${MAX_MESSAGE_LENGTH} characters.`
     ),
   clientId: idTokenSchema.optional(),
+  replyToId: idTokenSchema.optional(),
   mentionedUserIds: z
     .array(idTokenSchema)
     .max(
@@ -93,6 +95,36 @@ export const sendMessageSchema = z.object({
       `At most ${MAX_MENTIONS_PER_MESSAGE} mentions are allowed per message.`
     )
     .optional(),
+});
+
+export const editMessageSchema = z.object({
+  messageId: idTokenSchema,
+  content: z
+    .string({ required_error: "Message cannot be empty." })
+    .trim()
+    .min(1, "Message cannot be empty.")
+    .max(
+      MAX_MESSAGE_LENGTH,
+      `Message must be at most ${MAX_MESSAGE_LENGTH} characters.`
+    ),
+  mentionedUserIds: z
+    .array(idTokenSchema)
+    .max(
+      MAX_MENTIONS_PER_MESSAGE,
+      `At most ${MAX_MENTIONS_PER_MESSAGE} mentions are allowed per message.`
+    )
+    .optional(),
+});
+
+export const deleteMessageSchema = z.object({
+  messageId: idTokenSchema,
+});
+
+export const toggleReactionSchema = z.object({
+  messageId: idTokenSchema,
+  emoji: z.enum(ALLOWED_REACTION_EMOJIS, {
+    errorMap: () => ({ message: "Emoji is not in the allowed reactions list." }),
+  }),
 });
 
 export const loadMoreHistorySchema = z.object({

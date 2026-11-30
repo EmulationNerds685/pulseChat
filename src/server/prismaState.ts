@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import type {
   ChatMessage,
   OnlineUser,
+  ReactionSummary,
   RoomCounts,
   RoomMemberSummary,
   RoomReadState,
@@ -10,12 +11,18 @@ import type {
   TypingUser,
   UserRecord,
 } from "../types/chat";
+import { MAX_DISTINCT_REACTIONS_PER_MESSAGE } from "../types/constants";
 import { InMemoryPresenceStore, type ChatPresenceStore } from "./presence";
 import {
+  buildReplyPreview,
   HISTORY_PAGE_SIZE,
   type ChatStateStore,
+  type EditMessageResult,
   type MarkReadResult,
+  type MessageLookupRecord,
   type RoomHistoryPage,
+  type SoftDeleteMessageResult,
+  type ToggleReactionResult,
 } from "./state";
 
 function isUniqueConstraintError(err: unknown): boolean {
@@ -363,6 +370,7 @@ export class PrismaChatStateStore implements ChatStateStore {
           roomId: room.id,
           userId: msg.userId ?? null,
           clientId: msg.clientId ?? null,
+          replyToId: msg.replyToId ?? null,
           senderName: msg.sender,
           senderAvatarColor: msg.avatarColor ?? null,
           content: msg.content,
@@ -381,6 +389,14 @@ export class PrismaChatStateStore implements ChatStateStore {
         },
         include: {
           mentions: { select: { userId: true } },
+          replyTo: {
+            select: {
+              id: true,
+              senderName: true,
+              content: true,
+              deletedAt: true,
+            },
+          },
         },
       });
 
@@ -400,6 +416,11 @@ export class PrismaChatStateStore implements ChatStateStore {
           content: saved.content,
           roomId,
           timestamp: saved.createdAt.toISOString(),
+          editedAt: saved.editedAt?.toISOString() ?? null,
+          deletedAt: saved.deletedAt?.toISOString() ?? null,
+          replyToId: saved.replyToId ?? null,
+          replyTo: saved.replyTo ? buildReplyPreview(saved.replyTo) : null,
+          reactions: [],
         },
       };
     } catch (err) {
@@ -414,9 +435,18 @@ export class PrismaChatStateStore implements ChatStateStore {
           include: {
             mentions: { select: { userId: true } },
             user: { select: { image: true, avatarMode: true } },
+            replyTo: {
+              select: {
+                id: true,
+                senderName: true,
+                content: true,
+                deletedAt: true,
+              },
+            },
           },
         });
         if (existing) {
+          const isDeleted = Boolean(existing.deletedAt);
           return {
             created: false,
             message: {
@@ -429,10 +459,19 @@ export class PrismaChatStateStore implements ChatStateStore {
               avatarColor: existing.senderAvatarColor ?? undefined,
               avatarImage: existing.user?.image ?? msg.avatarImage ?? null,
               avatarMode: existing.user?.avatarMode ?? msg.avatarMode ?? "PHOTO",
-              mentionedUserIds: existing.mentions.map((m) => m.userId),
-              content: existing.content,
+              mentionedUserIds: isDeleted
+                ? []
+                : existing.mentions.map((m) => m.userId),
+              content: isDeleted ? "" : existing.content,
               roomId,
               timestamp: existing.createdAt.toISOString(),
+              editedAt: existing.editedAt?.toISOString() ?? null,
+              deletedAt: existing.deletedAt?.toISOString() ?? null,
+              replyToId: existing.replyToId ?? null,
+              replyTo: existing.replyTo
+                ? buildReplyPreview(existing.replyTo)
+                : null,
+              reactions: [],
             },
           };
         }
@@ -441,9 +480,267 @@ export class PrismaChatStateStore implements ChatStateStore {
     }
   }
 
+  async getMessageById(messageId: string): Promise<MessageLookupRecord | null> {
+    const row = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      select: {
+        id: true,
+        userId: true,
+        senderName: true,
+        content: true,
+        type: true,
+        deletedAt: true,
+        room: { select: { slug: true } },
+      },
+    });
+    if (!row) return null;
+    return {
+      id: row.id,
+      roomId: row.room.slug,
+      userId: row.userId ?? undefined,
+      senderName: row.senderName,
+      content: row.deletedAt ? "" : row.content,
+      type: row.type === "system" ? "system" : "message",
+      deletedAt: row.deletedAt?.toISOString() ?? null,
+    };
+  }
+
+  async editMessage(
+    messageId: string,
+    editorUserId: string,
+    content: string,
+    mentionedUserIds: string[]
+  ): Promise<EditMessageResult> {
+    const existing = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      select: {
+        id: true,
+        userId: true,
+        type: true,
+        deletedAt: true,
+        room: { select: { slug: true } },
+      },
+    });
+    if (!existing) {
+      return { ok: false, error: "Message not found." };
+    }
+    if (existing.type !== "message") {
+      return { ok: false, error: "System messages cannot be edited." };
+    }
+    if (existing.deletedAt) {
+      return { ok: false, error: "Deleted messages cannot be edited." };
+    }
+    if (!existing.userId || existing.userId !== editorUserId) {
+      return {
+        ok: false,
+        error: "Forbidden: only the message author can edit this message.",
+      };
+    }
+
+    const uniqueMentions = Array.from(new Set(mentionedUserIds));
+    const editedAt = new Date();
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.messageMention.deleteMany({ where: { messageId } });
+      return tx.message.update({
+        where: { id: messageId },
+        data: {
+          content,
+          editedAt,
+          ...(uniqueMentions.length > 0
+            ? {
+                mentions: {
+                  createMany: {
+                    data: uniqueMentions.map((userId) => ({ userId })),
+                    skipDuplicates: true,
+                  },
+                },
+              }
+            : {}),
+        },
+        include: {
+          mentions: { select: { userId: true } },
+          user: { select: { image: true, avatarMode: true } },
+          replyTo: {
+            select: {
+              id: true,
+              senderName: true,
+              content: true,
+              deletedAt: true,
+            },
+          },
+        },
+      });
+    });
+
+    return {
+      ok: true,
+      roomId: existing.room.slug,
+      message: {
+        id: updated.id,
+        type: "message",
+        sender: updated.senderName,
+        userId: updated.userId ?? undefined,
+        clientId: updated.clientId ?? undefined,
+        avatarColor: updated.senderAvatarColor ?? undefined,
+        avatarImage: updated.user?.image ?? null,
+        avatarMode: updated.user?.avatarMode ?? "PHOTO",
+        mentionedUserIds: updated.mentions.map((m) => m.userId),
+        content: updated.content,
+        roomId: existing.room.slug,
+        timestamp: updated.createdAt.toISOString(),
+        editedAt: updated.editedAt?.toISOString() ?? editedAt.toISOString(),
+        deletedAt: null,
+        replyToId: updated.replyToId ?? null,
+        replyTo: updated.replyTo ? buildReplyPreview(updated.replyTo) : null,
+      },
+    };
+  }
+
+  async softDeleteMessage(
+    messageId: string,
+    actorUserId: string
+  ): Promise<SoftDeleteMessageResult> {
+    const existing = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      select: {
+        id: true,
+        userId: true,
+        type: true,
+        deletedAt: true,
+        room: { select: { slug: true, ownerId: true } },
+      },
+    });
+    if (!existing) {
+      return { ok: false, error: "Message not found." };
+    }
+    if (existing.type !== "message") {
+      return { ok: false, error: "System messages cannot be deleted." };
+    }
+    if (existing.deletedAt) {
+      return { ok: false, error: "Message is already deleted." };
+    }
+
+    const isAuthor = Boolean(existing.userId && existing.userId === actorUserId);
+    const isRoomOwner = Boolean(
+      existing.room.ownerId && existing.room.ownerId === actorUserId
+    );
+    if (!isAuthor && !isRoomOwner) {
+      return {
+        ok: false,
+        error:
+          "Forbidden: only the author or room owner can delete this message.",
+      };
+    }
+
+    const deletedAt = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.messageMention.deleteMany({ where: { messageId } });
+      await tx.reaction.deleteMany({ where: { messageId } });
+      await tx.message.update({
+        where: { id: messageId },
+        data: {
+          deletedAt,
+          content: "",
+        },
+      });
+    });
+
+    return {
+      ok: true,
+      roomId: existing.room.slug,
+      deletedAt: deletedAt.toISOString(),
+    };
+  }
+
+  async toggleReaction(
+    messageId: string,
+    userId: string,
+    emoji: string
+  ): Promise<ToggleReactionResult> {
+    const existing = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      select: {
+        id: true,
+        type: true,
+        deletedAt: true,
+        room: { select: { slug: true } },
+      },
+    });
+    if (!existing) {
+      return { ok: false, error: "Message not found." };
+    }
+    if (existing.type !== "message") {
+      return { ok: false, error: "Cannot react to system messages." };
+    }
+    if (existing.deletedAt) {
+      return { ok: false, error: "Cannot react to a deleted message." };
+    }
+
+    const existingReaction = await this.prisma.reaction.findUnique({
+      where: {
+        messageId_userId_emoji: {
+          messageId,
+          userId,
+          emoji,
+        },
+      },
+      select: { id: true },
+    });
+
+    let reacted: boolean;
+    if (existingReaction) {
+      await this.prisma.reaction.delete({ where: { id: existingReaction.id } });
+      reacted = false;
+    } else {
+      const distinct = await this.prisma.reaction.groupBy({
+        by: ["emoji"],
+        where: { messageId },
+      });
+      const alreadyHasEmoji = distinct.some((d) => d.emoji === emoji);
+      if (
+        !alreadyHasEmoji &&
+        distinct.length >= MAX_DISTINCT_REACTIONS_PER_MESSAGE
+      ) {
+        return {
+          ok: false,
+          error: `At most ${MAX_DISTINCT_REACTIONS_PER_MESSAGE} distinct reactions are allowed per message.`,
+        };
+      }
+
+      try {
+        await this.prisma.reaction.create({
+          data: { messageId, userId, emoji },
+        });
+      } catch (err) {
+        if (!isUniqueConstraintError(err)) throw err;
+      }
+      reacted = true;
+    }
+
+    const [count, sampleRows] = await Promise.all([
+      this.prisma.reaction.count({ where: { messageId, emoji } }),
+      this.prisma.reaction.findMany({
+        where: { messageId, emoji },
+        orderBy: { createdAt: "asc" },
+        take: 5,
+        select: { userId: true },
+      }),
+    ]);
+
+    return {
+      ok: true,
+      roomId: existing.room.slug,
+      emoji,
+      count,
+      reacted,
+      userIds: sampleRows.map((r) => r.userId),
+    };
+  }
+
   async getRoomHistory(
     roomId: string,
-    options: { limit?: number; beforeId?: string } = {}
+    options: { limit?: number; beforeId?: string; viewerUserId?: string } = {}
   ): Promise<RoomHistoryPage> {
     const room = await this.prisma.room.findUnique({
       where: { slug: roomId },
@@ -477,6 +774,17 @@ export class PrismaChatStateStore implements ChatStateStore {
         senderAvatarColor: true,
         content: true,
         createdAt: true,
+        editedAt: true,
+        deletedAt: true,
+        replyToId: true,
+        replyTo: {
+          select: {
+            id: true,
+            senderName: true,
+            content: true,
+            deletedAt: true,
+          },
+        },
         user: {
           select: {
             image: true,
@@ -495,20 +803,66 @@ export class PrismaChatStateStore implements ChatStateStore {
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
     pageRows.reverse();
 
-    const messages: ChatMessage[] = pageRows.map((row) => ({
-      id: row.id,
-      type: row.type === "system" ? "system" : "message",
-      sender: row.senderName,
-      userId: row.userId ?? undefined,
-      clientId: row.clientId ?? undefined,
-      avatarColor: row.senderAvatarColor ?? undefined,
-      avatarImage: row.user?.image ?? null,
-      avatarMode: row.user?.avatarMode ?? "PHOTO",
-      mentionedUserIds: row.mentions.map((m) => m.userId),
-      content: row.content,
-      roomId,
-      timestamp: row.createdAt.toISOString(),
-    }));
+    const activeMessageIds = pageRows
+      .filter((r) => !r.deletedAt)
+      .map((r) => r.id);
+
+    const reactionsByMessage = new Map<string, ReactionSummary[]>();
+    if (activeMessageIds.length > 0) {
+      const [grouped, viewerRows] = await Promise.all([
+        this.prisma.reaction.groupBy({
+          by: ["messageId", "emoji"],
+          where: { messageId: { in: activeMessageIds } },
+          _count: { _all: true },
+        }),
+        options.viewerUserId
+          ? this.prisma.reaction.findMany({
+              where: {
+                messageId: { in: activeMessageIds },
+                userId: options.viewerUserId,
+              },
+              select: { messageId: true, emoji: true },
+            })
+          : Promise.resolve([]),
+      ]);
+
+      const viewerSet = new Set(
+        viewerRows.map((r) => `${r.messageId}:${r.emoji}`)
+      );
+
+      for (const row of grouped) {
+        const list = reactionsByMessage.get(row.messageId) ?? [];
+        list.push({
+          emoji: row.emoji,
+          count: row._count._all,
+          reactedByMe: viewerSet.has(`${row.messageId}:${row.emoji}`),
+        });
+        reactionsByMessage.set(row.messageId, list);
+      }
+    }
+
+    const messages: ChatMessage[] = pageRows.map((row) => {
+      const isDeleted = Boolean(row.deletedAt);
+      return {
+        id: row.id,
+        type: row.type === "system" ? "system" : "message",
+        sender: row.senderName,
+        userId: row.userId ?? undefined,
+        clientId: row.clientId ?? undefined,
+        avatarColor: row.senderAvatarColor ?? undefined,
+        avatarImage: row.user?.image ?? null,
+        avatarMode: row.user?.avatarMode ?? "PHOTO",
+        mentionedUserIds: isDeleted ? [] : row.mentions.map((m) => m.userId),
+        content: isDeleted ? "" : row.content,
+        roomId,
+        timestamp: row.createdAt.toISOString(),
+        editedAt: row.editedAt?.toISOString() ?? null,
+        deletedAt: row.deletedAt?.toISOString() ?? null,
+        replyToId: row.replyToId ?? null,
+        replyTo: row.replyTo ? buildReplyPreview(row.replyTo) : null,
+        reactions: isDeleted ? [] : (reactionsByMessage.get(row.id) ?? []),
+      };
+    });
 
     const nextCursor = hasMore && messages.length > 0 ? messages[0].id : null;
     return { messages, hasMore, nextCursor };
@@ -621,6 +975,7 @@ export class PrismaChatStateStore implements ChatStateStore {
       LEFT JOIN "Message" m
         ON m."roomId" = mem."roomId"
         AND m."type" = 'message'
+        AND m."deletedAt" IS NULL
         AND (m."userId" IS NULL OR m."userId" <> ${userId})
         AND (
           (lrm."id" IS NOT NULL AND (m."createdAt" > lrm."createdAt" OR (m."createdAt" = lrm."createdAt" AND m."id" > lrm."id")))

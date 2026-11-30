@@ -37,8 +37,19 @@ export interface MessageFeedProps {
   unreadDividerMessageId?: string | null;
   readStates?: RoomReadState[];
   showReadReceipts?: boolean;
+  isRoomOwner?: boolean;
+  highlightedMessageId?: string | null;
   mentionNamesById?: Record<string, string>;
   onRetryMessage?: (message: ChatMessage) => void;
+  onReplyMessage?: (message: ChatMessage) => void;
+  onEditMessage?: (
+    messageId: string,
+    content: string,
+    mentionedUserIds?: string[]
+  ) => Promise<string | null>;
+  onRequestDeleteMessage?: (message: ChatMessage) => void;
+  onToggleReaction?: (messageId: string, emoji: string) => void;
+  onJumpToMessage?: (messageId: string) => void;
   onScroll: () => void;
   onLoadMore: () => void;
 }
@@ -58,8 +69,15 @@ export default function MessageFeed({
   unreadDividerMessageId = null,
   readStates = [],
   showReadReceipts = false,
+  isRoomOwner = false,
+  highlightedMessageId = null,
   mentionNamesById,
   onRetryMessage,
+  onReplyMessage,
+  onEditMessage,
+  onRequestDeleteMessage,
+  onToggleReaction,
+  onJumpToMessage,
   onScroll,
   onLoadMore,
 }: MessageFeedProps) {
@@ -91,6 +109,7 @@ export default function MessageFeed({
       lastTailIdRef.current = tail.id;
       if (
         tail.type === "message" &&
+        !tail.deletedAt &&
         !isOwnMessage(tail, currentUserId, socketId)
       ) {
         setAnnouncements((prev) => [
@@ -249,8 +268,15 @@ export default function MessageFeed({
                     seenByReaders={isLatestOwn ? latestOwnReaders : undefined}
                     showReadReceipts={showReadReceipts}
                     currentUserId={currentUserId}
+                    isRoomOwner={isRoomOwner}
+                    isHighlighted={highlightedMessageId === entry.message.id}
                     mentionNamesById={mentionNamesById}
                     onRetryMessage={onRetryMessage}
+                    onReplyMessage={onReplyMessage}
+                    onEditMessage={onEditMessage}
+                    onRequestDeleteMessage={onRequestDeleteMessage}
+                    onToggleReaction={onToggleReaction}
+                    onJumpToMessage={onJumpToMessage}
                   />
                 </Fragment>
               );

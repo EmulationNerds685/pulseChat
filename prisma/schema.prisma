@@ -29,6 +29,7 @@ model User {
   memberships Membership[]
   messages    Message[]
   mentions    MessageMention[]
+  reactions   Reaction[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -109,19 +110,25 @@ model Membership {
 }
 
 model Message {
-  id                String   @id @default(cuid())
+  id                String    @id @default(cuid())
   roomId            String
   userId            String?
   clientId          String?
   senderName        String
   senderAvatarColor String?
-  content           String   @db.Text
-  type              String   @default("message")
-  createdAt         DateTime @default(now())
+  content           String    @db.Text
+  type              String    @default("message")
+  editedAt          DateTime?
+  deletedAt         DateTime?
+  replyToId         String?
+  createdAt         DateTime  @default(now())
 
   room              Room             @relation(fields: [roomId], references: [id], onDelete: Cascade)
   user              User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  replyTo           Message?         @relation("MessageReply", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies           Message[]        @relation("MessageReply")
   mentions          MessageMention[]
+  reactions         Reaction[]
   readByMemberships Membership[]     @relation("MembershipLastRead")
 
   @@unique([userId, clientId])
@@ -139,4 +146,18 @@ model MessageMention {
 
   @@unique([messageId, userId])
   @@index([userId])
+}
+
+model Reaction {
+  id        String   @id @default(cuid())
+  messageId String
+  userId    String
+  emoji     String
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId])
 }
