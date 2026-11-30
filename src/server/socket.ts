@@ -10,7 +10,11 @@ import type {
   SocketData,
   UserRecord,
 } from "../types/chat";
-import { PRESENCE_HEARTBEAT_INTERVAL_MS } from "../types/constants";
+import {
+  MARK_READ_THROTTLE_MS,
+  MAX_ROOM_MEMBERS_QUERY_LIMIT,
+  PRESENCE_HEARTBEAT_INTERVAL_MS,
+} from "../types/constants";
 import {
   createRoomSchema,
   deleteRoomSchema,
@@ -18,6 +22,9 @@ import {
   formatZodError,
   joinRoomSchema,
   loadMoreHistorySchema,
+  markAllReadSchema,
+  markReadSchema,
+  roomMembersSchema,
   sendMessageSchema,
   typingEventSchema,
 } from "../types/schemas";
@@ -37,6 +44,7 @@ import {
 export interface AttachChatSocketServerOptions {
   roomCountsThrottleMs?: number;
   presenceHeartbeatIntervalMs?: number;
+  markReadThrottleMs?: number;
   store?: ChatStateStore;
   rateLimiter?: ChatRateLimiter;
   rateLimits?: Partial<RateLimitConfigMap>;
@@ -64,6 +72,10 @@ function makeMessageId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function userRoomName(userId: string): string {
+  return `user:${userId}`;
+}
+
 export function attachChatSocketServer(
   httpServer: HttpServer,
   options: AttachChatSocketServerOptions = {}
@@ -71,6 +83,8 @@ export function attachChatSocketServer(
   const roomCountsThrottleMs = options.roomCountsThrottleMs ?? 1000;
   const presenceHeartbeatIntervalMs =
     options.presenceHeartbeatIntervalMs ?? PRESENCE_HEARTBEAT_INTERVAL_MS;
+  const markReadThrottleMs =
+    options.markReadThrottleMs ?? MARK_READ_THROTTLE_MS;
   const store: ChatStateStore = options.store ?? new InMemoryChatStateStore();
   const rateLimiter: ChatRateLimiter =
     options.rateLimiter ?? new InMemoryChatRateLimiter(options.rateLimits);
@@ -152,7 +166,10 @@ export function attachChatSocketServer(
       sockets.map(async (s) => {
         const authUser = s.data.user;
         if (!authUser) return;
-        if (targetRoomId && !(await store.canAccessRoom(targetRoomId, authUser.id))) {
+        if (
+          targetRoomId &&
+          !(await store.canAccessRoom(targetRoomId, authUser.id))
+        ) {
           return;
         }
         const list = await store.getRoomsForUser(authUser.id);
@@ -199,6 +216,50 @@ export function attachChatSocketServer(
     }
   }
 
+  // Coalescing mark_read throttle per (userId, roomId)
+  interface PendingMarkRead {
+    lastWriteAt: number;
+    timer: ReturnType<typeof setTimeout> | null;
+    latestMessageId: string;
+    authUser: SocketData["user"];
+    pendingAcks: Array<(res: { ok: boolean; error?: string }) => void>;
+  }
+  const markReadThrottleMap = new Map<string, PendingMarkRead>();
+
+  async function executeMarkRead(
+    roomId: string,
+    messageId: string,
+    authUser: SocketData["user"]
+  ): Promise<{ ok: boolean; error?: string }> {
+    const result = await store.markReadForward(roomId, authUser.id, messageId);
+    if (!result) {
+      return { ok: false, error: "Message not found in this room." };
+    }
+
+    if (result.updated) {
+      io.to(userRoomName(authUser.id)).emit("unread_update", {
+        roomId,
+        unread: 0,
+        mentions: 0,
+      });
+
+      if (authUser.readReceipts !== false) {
+        io.to(roomId).emit("read_update", {
+          roomId,
+          userId: authUser.id,
+          username: authUser.username,
+          avatarColor: authUser.avatarColor,
+          avatarImage: authUser.image ?? null,
+          avatarMode: authUser.avatarMode ?? "PHOTO",
+          lastReadMessageId: result.lastReadMessageId,
+          readAt: result.readAt,
+        });
+      }
+    }
+
+    return { ok: true };
+  }
+
   const activeHeartbeats = new Set<ReturnType<typeof setInterval>>();
 
   httpServer.once("close", () => {
@@ -210,10 +271,18 @@ export function attachChatSocketServer(
       clearInterval(timer);
     }
     activeHeartbeats.clear();
+    for (const entry of markReadThrottleMap.values()) {
+      if (entry.timer) clearTimeout(entry.timer);
+    }
+    markReadThrottleMap.clear();
   });
 
   io.on("connection", (socket) => {
     const authUser = socket.data.user;
+    store.registerUserProfile?.(authUser);
+
+    // Join personal per-user room for multi-tab sync and unread updates
+    void socket.join(userRoomName(authUser.id));
 
     const heartbeatTimer = setInterval(() => {
       void store.refreshUserPresence(socket.id).catch((err) => {
@@ -223,13 +292,16 @@ export function attachChatSocketServer(
     heartbeatTimer.unref();
     activeHeartbeats.add(heartbeatTimer);
 
-    void store
-      .getRoomsForUser(authUser.id)
-      .then((summary) => {
+    void Promise.all([
+      store.getRoomsForUser(authUser.id),
+      store.getUnreadCountsForUser(authUser.id),
+    ])
+      .then(([summary, unreadCounts]) => {
         socket.emit("rooms_list", summary);
+        socket.emit("unread_counts", unreadCounts);
       })
       .catch((err) => {
-        console.error("> Failed to load rooms list on connect:", err);
+        console.error("> Failed to load initial rooms/unreads on connect:", err);
       });
 
     socket.on("join_room", async (rawPayload, ack) => {
@@ -286,6 +358,8 @@ export function attachChatSocketServer(
         await store.setUser(userRecord);
         socket.join(targetRoomId);
 
+        // Upsert Membership row for public rooms too so read state & unreads work everywhere
+        await store.ensureMembership(targetRoomId, authUser.id, "member");
         await store.setUserLastRoom(authUser.id, targetRoomId);
 
         if (prev && prev.roomId !== targetRoomId) {
@@ -295,14 +369,23 @@ export function attachChatSocketServer(
           );
         }
 
-        const history = await store.getRoomHistory(targetRoomId, {
-          limit: HISTORY_PAGE_SIZE,
-        });
+        const [history, lastReadMessageId, readStates] = await Promise.all([
+          store.getRoomHistory(targetRoomId, { limit: HISTORY_PAGE_SIZE }),
+          store.getUserLastReadMessageId(targetRoomId, authUser.id),
+          store.getRoomReadStates(
+            targetRoomId,
+            authUser.id,
+            authUser.readReceipts !== false
+          ),
+        ]);
+
         socket.emit("room_history", {
           roomId: targetRoomId,
           messages: history.messages,
           hasMore: history.hasMore,
           nextCursor: history.nextCursor,
+          lastReadMessageId,
+          readStates,
         });
 
         if (isRoomChange) {
@@ -481,26 +564,195 @@ export function attachChatSocketServer(
           return;
         }
 
+        // Validate mentionedUserIds against room access; drop invalid ones silently
+        const uniqueMentionIds = Array.from(
+          new Set(parsed.data.mentionedUserIds ?? [])
+        );
+        const validMentionIds: string[] = [];
+        for (const mentionedId of uniqueMentionIds) {
+          if (await store.canAccessRoom(user.roomId, mentionedId)) {
+            validMentionIds.push(mentionedId);
+          }
+        }
+
         const draft: ChatMessage = {
           id: makeMessageId(),
           type: "message",
           sender: user.username,
           senderId: socket.id,
           userId: authUser.id,
+          clientId: parsed.data.clientId,
           avatarColor: user.avatarColor,
           avatarImage: user.avatarImage ?? authUser.image ?? null,
           avatarMode: user.avatarMode ?? authUser.avatarMode ?? "PHOTO",
+          mentionedUserIds: validMentionIds,
           content: parsed.data.content,
           roomId: user.roomId,
           timestamp: new Date().toISOString(),
         };
 
-        const msg = await store.pushMessage(user.roomId, draft);
-        await clearTypingAndBroadcast(user.roomId, socket.id);
-        io.to(user.roomId).emit("new_message", msg);
-        ack?.({ ok: true, message: msg });
+        const { message: msg, created } =
+          await store.pushMessageWithIdempotency(user.roomId, draft);
+
+        if (created) {
+          await clearTypingAndBroadcast(user.roomId, socket.id);
+          io.to(user.roomId).emit("new_message", msg);
+
+          // Notify members not currently viewing this room via user:<id>
+          const [memberIds, activeUsers] = await Promise.all([
+            store.getRoomMemberUserIds(user.roomId),
+            store.getUsersInRoom(user.roomId),
+          ]);
+          const activeUserIds = new Set(activeUsers.map((u) => u.userId));
+          const mentionSet = new Set(validMentionIds);
+
+          for (const memberId of memberIds) {
+            if (memberId === authUser.id) continue;
+            if (activeUserIds.has(memberId)) continue;
+            io.to(userRoomName(memberId)).emit("unread_update", {
+              roomId: user.roomId,
+              unreadDelta: 1,
+              mentionDelta: mentionSet.has(memberId) ? 1 : 0,
+            });
+          }
+        }
+
+        ack?.({ ok: true, message: msg, clientId: parsed.data.clientId });
       } catch (err) {
         console.error("> Error in send_message:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("mark_read", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "mark_read", ack))) return;
+
+        const parsed = markReadSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const { roomId, messageId } = parsed.data;
+        if (!(await store.canAccessRoom(roomId, authUser.id))) {
+          ack?.({
+            ok: false,
+            error: "Forbidden: you do not have access to this room.",
+          });
+          return;
+        }
+
+        const key = `${authUser.id}:${roomId}`;
+        const now = Date.now();
+        const existing = markReadThrottleMap.get(key);
+
+        if (
+          !existing ||
+          (existing.timer === null &&
+            now - existing.lastWriteAt >= markReadThrottleMs)
+        ) {
+          markReadThrottleMap.set(key, {
+            lastWriteAt: now,
+            timer: null,
+            latestMessageId: messageId,
+            authUser,
+            pendingAcks: [],
+          });
+          const res = await executeMarkRead(roomId, messageId, authUser);
+          ack?.(res);
+          return;
+        }
+
+        // Coalesce rapid mark_read calls to the latest messageId
+        existing.latestMessageId = messageId;
+        existing.authUser = authUser;
+        if (ack) existing.pendingAcks.push(ack);
+
+        if (!existing.timer) {
+          const delay = Math.max(
+            0,
+            markReadThrottleMs - (now - existing.lastWriteAt)
+          );
+          existing.timer = setTimeout(() => {
+            existing.timer = null;
+            existing.lastWriteAt = Date.now();
+            const acksToFlush = existing.pendingAcks.splice(0);
+            const targetId = existing.latestMessageId;
+            const targetUser = existing.authUser;
+            void executeMarkRead(roomId, targetId, targetUser)
+              .then((res) => {
+                for (const fn of acksToFlush) fn(res);
+              })
+              .catch((err) => {
+                console.error("> Error in throttled mark_read:", err);
+                for (const fn of acksToFlush) {
+                  fn({ ok: false, error: "Internal server error." });
+                }
+              });
+          }, delay);
+          existing.timer.unref();
+        }
+      } catch (err) {
+        console.error("> Error in mark_read:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("mark_all_read", async (...args: unknown[]) => {
+      const ack =
+        typeof args[args.length - 1] === "function"
+          ? (args[args.length - 1] as (res: {
+              ok: boolean;
+              error?: string;
+            }) => void)
+          : undefined;
+      const rawPayload = typeof args[0] === "function" ? undefined : args[0];
+
+      try {
+        if (!(await enforceRateLimit(socket, "mark_all_read", ack))) return;
+
+        const parsed = markAllReadSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        await store.markAllRoomsRead(authUser.id);
+        const counts = await store.getUnreadCountsForUser(authUser.id);
+        io.to(userRoomName(authUser.id)).emit("unread_counts", counts);
+        ack?.({ ok: true });
+      } catch (err) {
+        console.error("> Error in mark_all_read:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("room_members", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "room_members", ack))) return;
+
+        const parsed = roomMembersSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const { roomId, query = "", limit = MAX_ROOM_MEMBERS_QUERY_LIMIT } =
+          parsed.data;
+
+        if (!(await store.canAccessRoom(roomId, authUser.id))) {
+          ack?.({
+            ok: false,
+            error: "Forbidden: you do not have access to this room.",
+          });
+          return;
+        }
+
+        const members = await store.searchRoomMembers(roomId, query, limit);
+        ack?.({ ok: true, members });
+      } catch (err) {
+        console.error("> Error in room_members:", err);
         ack?.({ ok: false, error: "Internal server error." });
       }
     });
@@ -555,9 +807,9 @@ export function attachChatSocketServer(
       const ack =
         typeof args[args.length - 1] === "function"
           ? (args[args.length - 1] as (res: {
-            ok: boolean;
-            error?: string;
-          }) => void)
+              ok: boolean;
+              error?: string;
+            }) => void)
           : undefined;
       const rawPayload = typeof args[0] === "function" ? undefined : args[0];
 
@@ -583,9 +835,9 @@ export function attachChatSocketServer(
       const ack =
         typeof args[args.length - 1] === "function"
           ? (args[args.length - 1] as (res: {
-            ok: boolean;
-            error?: string;
-          }) => void)
+              ok: boolean;
+              error?: string;
+            }) => void)
           : undefined;
       const rawPayload = typeof args[0] === "function" ? undefined : args[0];
 

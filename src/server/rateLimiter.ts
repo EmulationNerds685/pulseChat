@@ -32,6 +32,9 @@ export const DEFAULT_RATE_LIMITS: RateLimitConfigMap = {
   join_room: { points: 10, duration: 30 },
   typing_start: { points: 15, duration: 10 },
   load_more_history: { points: 20, duration: 10 },
+  mark_read: { points: 30, duration: 30 },
+  mark_all_read: { points: 5, duration: 30 },
+  room_members: { points: 20, duration: 10 },
 };
 
 const ALL_EVENTS: RateLimitedEvent[] = [
@@ -42,6 +45,9 @@ const ALL_EVENTS: RateLimitedEvent[] = [
   "join_room",
   "typing_start",
   "load_more_history",
+  "mark_read",
+  "mark_all_read",
+  "room_members",
 ];
 
 export class InMemoryChatRateLimiter implements ChatRateLimiter {

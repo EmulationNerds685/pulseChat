@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Check, Copy } from "lucide-react";
+import { AlertCircle, Check, Copy, RotateCcw } from "lucide-react";
 import { Avatar, IconButton } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import {
@@ -11,8 +11,9 @@ import {
   type MessageSegment,
 } from "@/lib/messageContent";
 import { formatFullTimestamp, formatMessageTime } from "@/lib/messageGrouping";
-import type { ChatMessage } from "@/types/chat";
+import type { ChatMessage, RoomReadState } from "@/types/chat";
 import { MESSAGE_COLLAPSE_LENGTH } from "@/types/constants";
+import SeenByIndicator from "./SeenByIndicator";
 import SystemMessage from "./SystemMessage";
 
 interface MessageAction {
@@ -27,6 +28,72 @@ export interface MessageItemProps {
   isMe: boolean;
   isFirstInGroup?: boolean;
   isLastInGroup?: boolean;
+  isLatestOwnMessage?: boolean;
+  seenByReaders?: RoomReadState[];
+  showReadReceipts?: boolean;
+  currentUserId?: string;
+  mentionNamesById?: Record<string, string>;
+  onRetryMessage?: (message: ChatMessage) => void;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function renderTextWithMentions(
+  text: string,
+  mentionedUserIds: string[] | undefined,
+  mentionNamesById: Record<string, string> | undefined,
+  currentUserId: string | undefined,
+  isMe: boolean
+): ReactNode {
+  if (!mentionedUserIds || mentionedUserIds.length === 0 || !mentionNamesById) {
+    return text;
+  }
+
+  // Build list of valid (userId, name) pairs strictly from message.mentionedUserIds
+  const targets = mentionedUserIds
+    .map((id) => ({ id, name: mentionNamesById[id] }))
+    .filter((t): t is { id: string; name: string } => Boolean(t.name))
+    .sort((a, b) => b.name.length - a.name.length);
+
+  if (targets.length === 0) return text;
+
+  const pattern = targets.map((t) => `@${escapeRegExp(t.name)}`).join("|");
+  const re = new RegExp(`(${pattern})`, "g");
+  const parts = text.split(re);
+
+  if (parts.length === 1) return text;
+
+  const nameToId = new Map<string, string>();
+  for (const t of targets) {
+    nameToId.set(`@${t.name}`, t.id);
+  }
+
+  return parts.map((part, i) => {
+    const matchedUserId = nameToId.get(part);
+    if (!matchedUserId) {
+      return <span key={i}>{part}</span>;
+    }
+    const isSelfMention = Boolean(
+      currentUserId && matchedUserId === currentUserId
+    );
+    return (
+      <span
+        key={i}
+        className={cn(
+          "inline-flex items-center rounded px-1 py-0.5 font-medium",
+          isSelfMention
+            ? "bg-accent text-on-accent ring-1 ring-accent-hover/60"
+            : isMe
+              ? "bg-canvas/25 text-on-accent"
+              : "bg-accent-soft text-accent-text"
+        )}
+      >
+        {part}
+      </span>
+    );
+  });
 }
 
 function CodeBlockCard({
@@ -88,7 +155,13 @@ function CodeBlockCard({
   );
 }
 
-function renderSegments(segments: MessageSegment[], isMe: boolean) {
+function renderSegments(
+  segments: MessageSegment[],
+  isMe: boolean,
+  mentionedUserIds?: string[],
+  mentionNamesById?: Record<string, string>,
+  currentUserId?: string
+) {
   return segments.map((seg, idx) => {
     if (seg.type === "code-block") {
       return (
@@ -114,7 +187,17 @@ function renderSegments(segments: MessageSegment[], isMe: boolean) {
         </code>
       );
     }
-    return <span key={idx}>{seg.content}</span>;
+    return (
+      <span key={idx}>
+        {renderTextWithMentions(
+          seg.content,
+          mentionedUserIds,
+          mentionNamesById,
+          currentUserId,
+          isMe
+        )}
+      </span>
+    );
   });
 }
 
@@ -140,6 +223,12 @@ function MessageItemComponent({
   isMe,
   isFirstInGroup = true,
   isLastInGroup = true,
+  isLatestOwnMessage = false,
+  seenByReaders = [],
+  showReadReceipts = false,
+  currentUserId,
+  mentionNamesById,
+  onRetryMessage,
 }: MessageItemProps) {
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -203,6 +292,11 @@ function MessageItemComponent({
 
   const timeLabel = formatMessageTime(message.timestamp);
   const fullTimestamp = formatFullTimestamp(message.timestamp);
+  const isSending = isMe && message.deliveryStatus === "sending";
+  const isFailed = isMe && message.deliveryStatus === "failed";
+  const mentionsMe = Boolean(
+    !isMe && currentUserId && message.mentionedUserIds?.includes(currentUserId)
+  );
 
   const handleRowClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
@@ -284,7 +378,10 @@ function MessageItemComponent({
           {/* Message bubble or large-emoji display */}
           {emojiOnly ? (
             <div
-              className="px-1 py-0.5 text-3xl leading-snug select-text"
+              className={cn(
+                "px-1 py-0.5 text-3xl leading-snug select-text",
+                isSending && "opacity-70"
+              )}
               title={fullTimestamp}
               suppressHydrationWarning
             >
@@ -297,10 +394,20 @@ function MessageItemComponent({
                 getBubbleCornerClasses(isMe, isFirstInGroup, isLastInGroup),
                 isMe
                   ? "bg-accent text-on-accent"
-                  : "bg-surface-raised border border-border text-text"
+                  : mentionsMe
+                    ? "bg-surface-raised border border-accent-hover/60 text-text"
+                    : "bg-surface-raised border border-border text-text",
+                isSending && "opacity-75",
+                isFailed && "ring-1 ring-danger"
               )}
             >
-              {renderSegments(segments, isMe)}
+              {renderSegments(
+                segments,
+                isMe,
+                message.mentionedUserIds,
+                mentionNamesById,
+                currentUserId
+              )}
               {isLongMessage && (
                 <div className="mt-2">
                   <button
@@ -361,10 +468,46 @@ function MessageItemComponent({
             )}
           </div>
         </div>
+
+        {/* Delivery status or Seen by line */}
+        {isSending && (
+          <span className="mt-1 px-1 h-5 inline-flex items-center text-2xs font-mono text-text-muted">
+            Sending…
+          </span>
+        )}
+
+        {isFailed && (
+          <div className="mt-1 px-1 h-6 inline-flex items-center gap-2 text-2xs text-danger-text">
+            <span className="inline-flex items-center gap-1">
+              <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>Failed</span>
+            </span>
+            {onRetryMessage && (
+              <button
+                type="button"
+                onClick={() => onRetryMessage(message)}
+                className="min-h-6 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium text-text hover:bg-surface-raised underline underline-offset-2 cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span>Retry</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {isMe &&
+          isLatestOwnMessage &&
+          showReadReceipts &&
+          !isSending &&
+          !isFailed && <SeenByIndicator readers={seenByReaders} />}
       </div>
 
       <span className="sr-only" aria-live="polite">
-        {copied ? "Message copied" : ""}
+        {copied
+          ? "Message copied"
+          : isFailed
+            ? "Message failed to send. Retry available"
+            : ""}
       </span>
     </div>
   );

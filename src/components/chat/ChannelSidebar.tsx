@@ -1,8 +1,8 @@
 "use client";
 
-import { MessageSquare, Plus, X } from "lucide-react";
+import { CheckCheck, MessageSquare, Plus, X } from "lucide-react";
 import { Drawer, IconButton } from "@/components/ui";
-import type { AvatarMode, RoomSummary } from "@/types/chat";
+import type { AvatarMode, RoomSummary, RoomUnreadCount } from "@/types/chat";
 import RoomList from "./RoomList";
 import UserFooter from "./UserFooter";
 
@@ -11,8 +11,10 @@ interface ChannelSidebarProps {
   onClose: () => void;
   rooms: RoomSummary[];
   currentRoomId: string;
+  unreadByRoom?: Record<string, RoomUnreadCount>;
   onSelectRoom: (roomId: string) => void;
   onOpenCreateRoom: () => void;
+  onMarkAllRead?: () => void;
   username: string;
   avatarColor: string;
   avatarImage?: string | null;
@@ -26,8 +28,10 @@ interface ChannelSidebarProps {
 function SidebarContent({
   rooms,
   currentRoomId,
+  unreadByRoom,
   onSelectRoom,
   onOpenCreateRoom,
+  onMarkAllRead,
   username,
   avatarColor,
   avatarImage,
@@ -39,6 +43,10 @@ function SidebarContent({
   onClose,
   showCloseButton,
 }: Omit<ChannelSidebarProps, "open"> & { showCloseButton: boolean }) {
+  const hasAnyUnread = Boolean(
+    unreadByRoom &&
+      Object.values(unreadByRoom).some((entry) => entry.unread > 0)
+  );
   return (
     <>
       <div className="h-14 px-4 border-b border-border flex items-center justify-between shrink-0">
@@ -67,19 +75,32 @@ function SidebarContent({
             <span className="text-2xs font-semibold uppercase tracking-wider text-text-muted">
               Channels
             </span>
-            <IconButton
-              onClick={onOpenCreateRoom}
-              className="p-1"
-              title="Create room"
-              aria-label="Create room"
-            >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            </IconButton>
+            <div className="flex items-center gap-0.5">
+              {onMarkAllRead && hasAnyUnread && (
+                <IconButton
+                  onClick={onMarkAllRead}
+                  className="p-1"
+                  title="Mark all as read"
+                  aria-label="Mark all as read"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                </IconButton>
+              )}
+              <IconButton
+                onClick={onOpenCreateRoom}
+                className="p-1"
+                title="Create room"
+                aria-label="Create room"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              </IconButton>
+            </div>
           </div>
 
           <RoomList
             rooms={rooms}
             currentRoomId={currentRoomId}
+            unreadByRoom={unreadByRoom}
             onSelectRoom={onSelectRoom}
           />
         </div>

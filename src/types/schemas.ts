@@ -1,7 +1,9 @@
 import { z } from "zod";
 import {
+  MAX_MENTIONS_PER_MESSAGE,
   MAX_MESSAGE_LENGTH,
   MAX_ROOM_DESCRIPTION_LENGTH,
+  MAX_ROOM_MEMBERS_QUERY_LIMIT,
   MAX_ROOM_NAME_LENGTH,
   MAX_USERNAME_LENGTH,
 } from "./constants";
@@ -21,6 +23,8 @@ export const hexColorSchema = z
   .regex(/^#[0-9a-fA-F]{6}$/, "Avatar color must be a valid hex color.");
 
 export const avatarModeSchema = z.enum(["PHOTO", "COLOR"]);
+
+const idTokenSchema = z.string().trim().min(1).max(100);
 
 export const joinRoomSchema = z.object({
   roomId: roomSlugSchema,
@@ -81,6 +85,14 @@ export const sendMessageSchema = z.object({
       MAX_MESSAGE_LENGTH,
       `Message must be at most ${MAX_MESSAGE_LENGTH} characters.`
     ),
+  clientId: idTokenSchema.optional(),
+  mentionedUserIds: z
+    .array(idTokenSchema)
+    .max(
+      MAX_MENTIONS_PER_MESSAGE,
+      `At most ${MAX_MENTIONS_PER_MESSAGE} mentions are allowed per message.`
+    )
+    .optional(),
 });
 
 export const loadMoreHistorySchema = z.object({
@@ -91,6 +103,28 @@ export const loadMoreHistorySchema = z.object({
     .min(1, "Cursor is required.")
     .max(100, "Cursor is invalid."),
   limit: z.number().int().min(1).max(50).optional(),
+});
+
+export const markReadSchema = z.object({
+  roomId: roomSlugSchema,
+  messageId: z
+    .string({ required_error: "Message ID is required." })
+    .trim()
+    .min(1, "Message ID is required.")
+    .max(100, "Message ID is invalid."),
+});
+
+export const markAllReadSchema = z.undefined().or(z.object({}));
+
+export const roomMembersSchema = z.object({
+  roomId: roomSlugSchema,
+  query: z.string().trim().max(MAX_USERNAME_LENGTH).optional(),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_ROOM_MEMBERS_QUERY_LIMIT)
+    .optional(),
 });
 
 export const updateProfileSchema = z.object({
@@ -104,6 +138,7 @@ export const updateProfileSchema = z.object({
     ),
   avatarColor: hexColorSchema,
   avatarMode: avatarModeSchema.optional(),
+  readReceipts: z.boolean().optional(),
 });
 
 export const typingEventSchema = z.undefined({

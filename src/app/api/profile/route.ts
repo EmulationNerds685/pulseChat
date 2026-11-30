@@ -33,12 +33,16 @@ export async function PATCH(request: Request) {
       ...(parsed.data.avatarMode !== undefined
         ? { avatarMode: parsed.data.avatarMode }
         : {}),
+      ...(parsed.data.readReceipts !== undefined
+        ? { readReceipts: parsed.data.readReceipts }
+        : {}),
     },
     select: {
       id: true,
       name: true,
       avatarColor: true,
       avatarMode: true,
+      readReceipts: true,
       lastRoomId: true,
     },
   });

@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Search, X } from "lucide-react";
-import type { RoomSummary } from "@/types/chat";
+import type { RoomSummary, RoomUnreadCount } from "@/types/chat";
 import RoomListItem from "./RoomListItem";
 
 const FILTER_THRESHOLD = 8;
@@ -10,12 +10,14 @@ const FILTER_THRESHOLD = 8;
 interface RoomListProps {
   rooms: RoomSummary[];
   currentRoomId: string;
+  unreadByRoom?: Record<string, RoomUnreadCount>;
   onSelectRoom: (roomId: string) => void;
 }
 
 export default function RoomList({
   rooms,
   currentRoomId,
+  unreadByRoom,
   onSelectRoom,
 }: RoomListProps) {
   const [query, setQuery] = useState("");
@@ -109,6 +111,8 @@ export default function RoomList({
               key={room.id}
               room={room}
               isActive={room.id === currentRoomId}
+              unreadCount={unreadByRoom?.[room.id]?.unread ?? 0}
+              mentionCount={unreadByRoom?.[room.id]?.mentions ?? 0}
               tabIndex={index === rovingIndex ? 0 : -1}
               buttonRef={(el) => {
                 itemRefs.current[index] = el;

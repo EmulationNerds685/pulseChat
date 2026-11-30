@@ -7,10 +7,40 @@ import MessageFeed from "@/components/chat/MessageFeed";
 import TypingIndicator from "@/components/chat/TypingIndicator";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import type { ChatMessage, TypingUser } from "@/types/chat";
+import type {
+  ChatMessage,
+  MessageDeliveryStatus,
+  RoomMemberSummary,
+  RoomReadState,
+  TypingUser,
+} from "@/types/chat";
 import { MAX_MESSAGE_LENGTH } from "@/types/constants";
 
 const CURRENT_USER_ID = "dev-user-me";
+
+const MOCK_MENTION_MEMBERS: RoomMemberSummary[] = [
+  { userId: "u-maya", username: "Maya Lin", avatarColor: "#ec4899", avatarMode: "COLOR" },
+  { userId: "u-sarah", username: "Sarah Chen", avatarColor: "#06b6d4", avatarMode: "COLOR" },
+  { userId: "u-alex-long", username: "Alexandria_Montgomery_99", avatarColor: "#10b981", avatarMode: "COLOR" },
+  { userId: CURRENT_USER_ID, username: "You", avatarColor: "#6366f1", avatarMode: "COLOR" },
+];
+
+const MOCK_MENTION_NAMES: Record<string, string> = Object.fromEntries(
+  MOCK_MENTION_MEMBERS.map((m) => [m.userId, m.username])
+);
+
+function buildMockReaders(count: number, lastReadMessageId: string): RoomReadState[] {
+  const baseNames = ["Maya Lin", "Sarah Chen", "Alex Rivera", "Sam Park", "Jordan Lee"];
+  const colors = ["#ec4899", "#06b6d4", "#10b981", "#f59e0b", "#8b5cf6"];
+  return Array.from({ length: count }, (_, i) => ({
+    userId: `reader-${i + 1}`,
+    username: i < baseNames.length ? baseNames[i] : `Teammate ${i + 1}`,
+    avatarColor: colors[i % colors.length],
+    avatarMode: "COLOR",
+    lastReadMessageId,
+    readAt: new Date(Date.now() - i * 60_000).toISOString(),
+  }));
+}
 
 function buildLongMessage(): string {
   const paragraph =
@@ -182,26 +212,65 @@ export default function ChatShowcase() {
   const [feedMode, setFeedMode] = useState<FeedMode>("populated");
   const [showTyping, setShowTyping] = useState(true);
   const [jumpCount, setJumpCount] = useState(3);
+  const [deliveryStatus, setDeliveryStatus] =
+    useState<MessageDeliveryStatus>("sent");
+  const [readerCount, setReaderCount] = useState<number>(2);
+  const [receiptsOn, setReceiptsOn] = useState(true);
+  const [showUnreadDivider, setShowUnreadDivider] = useState(true);
 
   const feedRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
-  const handleSendMessage = useCallback((content: string) => {
-    const next: ChatMessage = {
-      id: `dev-msg-${Date.now()}`,
-      type: "message",
-      sender: "You",
-      userId: CURRENT_USER_ID,
-      avatarColor: "#6366f1",
-      content,
-      roomId: "design-critique",
-      timestamp: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, next]);
-    setFeedMode("populated");
-  }, []);
+  const handleSendMessage = useCallback(
+    (content: string, mentionedUserIds?: string[]) => {
+      const next: ChatMessage = {
+        id: `dev-msg-${Date.now()}`,
+        type: "message",
+        sender: "You",
+        userId: CURRENT_USER_ID,
+        avatarColor: "#6366f1",
+        mentionedUserIds,
+        deliveryStatus,
+        content,
+        roomId: "design-critique",
+        timestamp: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, next]);
+      setFeedMode("populated");
+    },
+    [deliveryStatus]
+  );
 
-  const visibleMessages = feedMode === "populated" ? messages : [];
+  const decoratedMessages = messages.map((m, idx) => {
+    if (m.id === "m-today-4") {
+      return {
+        ...m,
+        deliveryStatus,
+        mentionedUserIds: ["u-maya"],
+        content:
+          "Hey @Maya Lin — testing mention chips, delivery status, and Seen by below!",
+      };
+    }
+    if (m.id === "m-today-6") {
+      return {
+        ...m,
+        mentionedUserIds: [CURRENT_USER_ID],
+      };
+    }
+    if (idx === messages.length - 1 && m.userId === CURRENT_USER_ID) {
+      return { ...m, deliveryStatus };
+    }
+    return m;
+  });
+
+  const visibleMessages = feedMode === "populated" ? decoratedMessages : [];
+  const latestOwnMsg = [...visibleMessages]
+    .reverse()
+    .find((m) => m.userId === CURRENT_USER_ID && m.type === "message");
+  const mockReadStates =
+    latestOwnMsg && receiptsOn
+      ? buildMockReaders(readerCount, latestOwnMsg.id)
+      : [];
   const isPrivate = feedMode === "empty-private";
   const roomName = isPrivate ? "design-critique" : "general";
 
@@ -269,6 +338,42 @@ export default function ChatShowcase() {
           >
             Jump Pill: {jumpCount > 0 ? jumpCount : "Off"}
           </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() =>
+              setDeliveryStatus((s) =>
+                s === "sent" ? "sending" : s === "sending" ? "failed" : "sent"
+              )
+            }
+          >
+            Status: {deliveryStatus}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() =>
+              setReaderCount((c) =>
+                c === 0 ? 1 : c === 1 ? 2 : c === 2 ? 5 : c === 5 ? 20 : 0
+              )
+            }
+          >
+            Readers: {readerCount}
+          </Button>
+          <Button
+            size="sm"
+            variant={receiptsOn ? "primary" : "secondary"}
+            onClick={() => setReceiptsOn((v) => !v)}
+          >
+            Receipts: {receiptsOn ? "On" : "Off"}
+          </Button>
+          <Button
+            size="sm"
+            variant={showUnreadDivider ? "primary" : "secondary"}
+            onClick={() => setShowUnreadDivider((v) => !v)}
+          >
+            Unread Divider: {showUnreadDivider ? "On" : "Off"}
+          </Button>
         </div>
       </header>
 
@@ -289,6 +394,11 @@ export default function ChatShowcase() {
             isPrivate={isPrivate}
             hasMoreHistory={feedMode === "populated"}
             loadingMoreHistory={false}
+            unreadDividerMessageId={showUnreadDivider ? "m-today-6" : null}
+            readStates={mockReadStates}
+            showReadReceipts={receiptsOn}
+            mentionNamesById={MOCK_MENTION_NAMES}
+            onRetryMessage={() => setDeliveryStatus("sent")}
             onScroll={() => {}}
             onLoadMore={() => {}}
           />
@@ -305,6 +415,7 @@ export default function ChatShowcase() {
             <MessageComposer
               connected={connected}
               roomLabel={isPrivate ? roomName : `#${roomName}`}
+              mentionCandidates={MOCK_MENTION_MEMBERS}
               onSendMessage={handleSendMessage}
               onDraftChange={() => {}}
               onStopTyping={() => {}}

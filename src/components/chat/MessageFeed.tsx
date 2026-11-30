@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { isOwnMessage } from "@/lib/chatUiHelpers";
 import { groupTransformedMessages } from "@/lib/messageGrouping";
+import { getReadersForMessage } from "@/lib/seenBy";
 import { transformSystemMessages } from "@/lib/systemMessages";
-import type { ChatMessage } from "@/types/chat";
+import type { ChatMessage, RoomReadState } from "@/types/chat";
 import EmptyRoomState from "./EmptyRoomState";
 import MessageItem from "./MessageItem";
 import SystemMessage, { SystemSummaryPill } from "./SystemMessage";
@@ -33,6 +34,11 @@ export interface MessageFeedProps {
   hasMoreHistory: boolean;
   loadingMoreHistory: boolean;
   loadingHistory?: boolean;
+  unreadDividerMessageId?: string | null;
+  readStates?: RoomReadState[];
+  showReadReceipts?: boolean;
+  mentionNamesById?: Record<string, string>;
+  onRetryMessage?: (message: ChatMessage) => void;
   onScroll: () => void;
   onLoadMore: () => void;
 }
@@ -49,6 +55,11 @@ export default function MessageFeed({
   hasMoreHistory,
   loadingMoreHistory,
   loadingHistory = false,
+  unreadDividerMessageId = null,
+  readStates = [],
+  showReadReceipts = false,
+  mentionNamesById,
+  onRetryMessage,
   onScroll,
   onLoadMore,
 }: MessageFeedProps) {
@@ -94,6 +105,31 @@ export default function MessageFeed({
     const transformed = transformSystemMessages(messages, currentUsername);
     return groupTransformedMessages(transformed);
   }, [messages, currentUsername]);
+
+  const latestOwnMessageId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (
+        m.type === "message" &&
+        m.deliveryStatus !== "sending" &&
+        m.deliveryStatus !== "failed" &&
+        isOwnMessage(m, currentUserId, socketId)
+      ) {
+        return m.id;
+      }
+    }
+    return null;
+  }, [messages, currentUserId, socketId]);
+
+  const latestOwnReaders = useMemo(() => {
+    if (!latestOwnMessageId || !showReadReceipts) return [];
+    return getReadersForMessage(
+      messages,
+      latestOwnMessageId,
+      readStates,
+      currentUserId
+    );
+  }, [messages, latestOwnMessageId, readStates, currentUserId, showReadReceipts]);
 
   if (loadingHistory && messages.length === 0) {
     return <MessageFeedSkeleton />;
@@ -182,14 +218,41 @@ export default function MessageFeed({
                 );
               }
 
+              const showUnreadDivider =
+                Boolean(unreadDividerMessageId) &&
+                entry.message.id === unreadDividerMessageId;
+              const isMe = isOwnMessage(entry.message, currentUserId, socketId);
+              const isLatestOwn =
+                isMe && entry.message.id === latestOwnMessageId;
+
               return (
-                <MessageItem
-                  key={entry.message.id}
-                  message={entry.message}
-                  isMe={isOwnMessage(entry.message, currentUserId, socketId)}
-                  isFirstInGroup={entry.isFirstInGroup}
-                  isLastInGroup={entry.isLastInGroup}
-                />
+                <Fragment key={entry.message.id}>
+                  {showUnreadDivider && (
+                    <div
+                      role="separator"
+                      aria-label="Unread messages"
+                      className="flex items-center gap-3 my-3"
+                    >
+                      <div className="h-px flex-1 bg-accent/50" />
+                      <span className="rounded-full border border-accent-hover/40 bg-accent-soft px-2.5 py-0.5 text-2xs font-semibold text-accent-text">
+                        Unread
+                      </span>
+                      <div className="h-px flex-1 bg-accent/50" />
+                    </div>
+                  )}
+                  <MessageItem
+                    message={entry.message}
+                    isMe={isMe}
+                    isFirstInGroup={entry.isFirstInGroup}
+                    isLastInGroup={entry.isLastInGroup}
+                    isLatestOwnMessage={isLatestOwn}
+                    seenByReaders={isLatestOwn ? latestOwnReaders : undefined}
+                    showReadReceipts={showReadReceipts}
+                    currentUserId={currentUserId}
+                    mentionNamesById={mentionNamesById}
+                    onRetryMessage={onRetryMessage}
+                  />
+                </Fragment>
               );
             })}
           </div>

@@ -166,7 +166,12 @@ describe("ProfileModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => {
-      expect(onUpdateProfile).toHaveBeenCalledWith("Alex", "#10b981", "COLOR");
+      expect(onUpdateProfile).toHaveBeenCalledWith(
+        "Alex",
+        "#10b981",
+        "COLOR",
+        true
+      );
       expect(onClose).toHaveBeenCalledTimes(1);
     });
   });

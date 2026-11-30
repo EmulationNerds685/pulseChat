@@ -1,11 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Check, Image as ImageIcon, Palette } from "lucide-react";
+import { Bell, Check, CheckCheck, Image as ImageIcon, Palette } from "lucide-react";
 import { Avatar, Button, Input, Modal } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type { AvatarMode } from "@/types/chat";
 import { MAX_USERNAME_LENGTH } from "@/types/constants";
+
+export const MENTION_NOTIFICATIONS_STORAGE_KEY =
+  "pulsechat:mention-notifications";
 
 export const AVATAR_SWATCHES: ReadonlyArray<{ hex: string; label: string }> = [
   { hex: "#6366f1", label: "Indigo" },
@@ -24,11 +27,13 @@ export interface ProfileModalProps {
   initialName: string;
   initialColor: string;
   initialAvatarMode?: AvatarMode;
+  initialReadReceipts?: boolean;
   avatarImage?: string | null;
   onUpdateProfile: (
     name: string,
     avatarColor: string,
-    avatarMode: AvatarMode
+    avatarMode: AvatarMode,
+    readReceipts?: boolean
   ) => Promise<string | null>;
 }
 
@@ -38,6 +43,7 @@ export default function ProfileModal({
   initialName,
   initialColor,
   initialAvatarMode = "PHOTO",
+  initialReadReceipts = true,
   avatarImage,
   onUpdateProfile,
 }: ProfileModalProps) {
@@ -47,6 +53,9 @@ export default function ProfileModal({
   const [mode, setMode] = useState<AvatarMode>(
     hasPhoto ? initialAvatarMode : "COLOR"
   );
+  const [readReceipts, setReadReceipts] = useState(initialReadReceipts);
+  const [desktopNotifications, setDesktopNotifications] = useState(false);
+  const [notifHint, setNotifHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const swatchRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -57,13 +66,71 @@ export default function ProfileModal({
       setName(initialName);
       setColor(initialColor);
       setMode(hasPhoto ? initialAvatarMode : "COLOR");
+      setReadReceipts(initialReadReceipts);
       setError(null);
+      setNotifHint(null);
       setSaving(false);
+      if (typeof window !== "undefined") {
+        try {
+          setDesktopNotifications(
+            window.localStorage.getItem(MENTION_NOTIFICATIONS_STORAGE_KEY) ===
+            "true"
+          );
+        } catch {
+          setDesktopNotifications(false);
+        }
+      }
     }
-  }, [open, initialName, initialColor, initialAvatarMode, hasPhoto]);
+  }, [
+    open,
+    initialName,
+    initialColor,
+    initialAvatarMode,
+    initialReadReceipts,
+    hasPhoto,
+  ]);
 
   const effectiveMode: AvatarMode = hasPhoto ? mode : "COLOR";
   const colorPickerEnabled = effectiveMode === "COLOR";
+
+  const handleToggleDesktopNotifications = async () => {
+    setNotifHint(null);
+    if (desktopNotifications) {
+      setDesktopNotifications(false);
+      try {
+        window.localStorage.setItem(MENTION_NOTIFICATIONS_STORAGE_KEY, "false");
+      } catch {
+        // Ignore storage restrictions
+      }
+      return;
+    }
+
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setNotifHint("Desktop notifications are not supported in this browser.");
+      return;
+    }
+
+    let permission = Notification.permission;
+    if (permission === "default") {
+      try {
+        permission = await Notification.requestPermission();
+      } catch {
+        permission = "denied";
+      }
+    }
+
+    if (permission === "granted") {
+      setDesktopNotifications(true);
+      try {
+        window.localStorage.setItem(MENTION_NOTIFICATIONS_STORAGE_KEY, "true");
+      } catch {
+        // Ignore storage restrictions
+      }
+    } else {
+      setDesktopNotifications(false);
+      setNotifHint("Notification permission was blocked by your browser.");
+    }
+  };
 
   const handleModeKeyDown = (
     index: number,
@@ -115,7 +182,12 @@ export default function ProfileModal({
     }
     setError(null);
     setSaving(true);
-    const err = await onUpdateProfile(trimmed, color, effectiveMode);
+    const err = await onUpdateProfile(
+      trimmed,
+      color,
+      effectiveMode,
+      readReceipts
+    );
     setSaving(false);
     if (err) {
       setError(err);
@@ -131,7 +203,7 @@ export default function ProfileModal({
         if (!saving) onClose();
       }}
       title="Profile settings"
-      className="max-w-md"
+      className="max-w-md max-h-[90dvh] overflow-y-auto"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Live avatar preview */}
@@ -142,6 +214,7 @@ export default function ProfileModal({
             image={avatarImage}
             avatarMode={effectiveMode}
             size="lg"
+            decorative
           />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -274,7 +347,7 @@ export default function ProfileModal({
                       ? "cursor-pointer hover:scale-105"
                       : "cursor-not-allowed",
                     selected &&
-                      "scale-105 ring-2 ring-text ring-offset-2 ring-offset-surface"
+                    "scale-105 ring-2 ring-text ring-offset-2 ring-offset-surface"
                   )}
                   style={{ backgroundColor: swatch.hex }}
                 >
@@ -290,14 +363,98 @@ export default function ProfileModal({
           </div>
         </div>
 
-        {error && (
-          <p
-            role="alert"
-            className="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger-text"
+        {/* Read receipts reciprocal switch */}
+        <div className="flex items-center justify-between gap-3 rounded-control border border-border bg-surface-raised/60 p-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-surface border border-border text-text-secondary">
+              <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <p
+                id="profile-read-receipts-label"
+                className="text-xs font-medium text-text"
+              >
+                Send read receipts
+              </p>
+              <p className="text-2xs text-text-muted leading-snug">
+                Reciprocal: turning this off hides when you read messages and
+                hides others&apos; read receipts from you.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={readReceipts}
+            aria-labelledby="profile-read-receipts-label"
+            onClick={() => setReadReceipts((v) => !v)}
+            className={cn(
+              "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-fast cursor-pointer",
+              readReceipts
+                ? "bg-accent"
+                : "bg-surface border border-border-strong"
+            )}
           >
-            {error}
-          </p>
-        )}
+            <span
+              className={cn(
+                "inline-block h-4 w-4 rounded-full bg-on-accent shadow-sm transition-transform duration-fast",
+                readReceipts ? "translate-x-6" : "translate-x-1"
+              )}
+            />
+          </button>
+        </div>
+
+        {/* Opt-in desktop notifications for mentions (localStorage only) */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-3 rounded-control border border-border bg-surface-raised/60 p-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-surface border border-border text-text-secondary">
+                <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p
+                  id="profile-desktop-notif-label"
+                  className="text-xs font-medium text-text"
+                >
+                  Desktop notifications for mentions
+                </p>
+                <p className="text-2xs text-text-muted leading-snug">
+                  Notify in this browser when someone mentions you while the tab
+                  is hidden.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={desktopNotifications}
+              aria-labelledby="profile-desktop-notif-label"
+              onClick={() => {
+                void handleToggleDesktopNotifications();
+              }}
+              className={cn(
+                "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-fast cursor-pointer",
+                desktopNotifications
+                  ? "bg-accent"
+                  : "bg-surface border border-border-strong"
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-block h-4 w-4 rounded-full bg-on-accent shadow-sm transition-transform duration-fast",
+                  desktopNotifications ? "translate-x-6" : "translate-x-1"
+                )}
+              />
+            </button>
+          </div>
+          {notifHint && (
+            <p role="status" className="text-2xs text-warning-text px-1">
+              {notifHint}
+            </p>
+          )}
+        </div>
 
         <div className="flex justify-end gap-2 pt-2 border-t border-border">
           <Button

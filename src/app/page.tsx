@@ -1,28 +1,62 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { signOut, useSession } from "next-auth/react";
 import { useRoomActions } from "@/hooks/useRoomActions";
 import { getSocket } from "@/lib/socket";
 import { rejoinOnReconnect } from "@/lib/chatActions";
 import JoinScreen from "@/components/JoinScreen";
 import ChatWorkspace from "@/components/chat/ChatWorkspace";
+import { MENTION_NOTIFICATIONS_STORAGE_KEY } from "@/components/chat/ProfileModal";
 import WorkspaceSkeleton from "@/components/chat/WorkspaceSkeleton";
 import type {
   AvatarMode,
   ChatMessage,
   OnlineUser,
   RateLimitedPayload,
+  ReadUpdatePayload,
   RoomCounts,
+  RoomMemberSummary,
+  RoomReadState,
   RoomSummary,
+  RoomUnreadCount,
   TypingUser,
+  UnreadUpdatePayload,
 } from "@/types/chat";
 import {
   formatZodError,
   sendMessageSchema,
   updateProfileSchema,
 } from "@/types/schemas";
-import { PROFILE_RECONNECT_DELAY_MS } from "@/types/constants";
+import {
+  MAX_ROOM_MEMBERS_QUERY_LIMIT,
+  PROFILE_RECONNECT_DELAY_MS,
+  SEND_ACK_TIMEOUT_MS,
+} from "@/types/constants";
+
+function makeClientId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `c-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function findFirstUnreadMessageId(
+  history: ChatMessage[],
+  lastReadMessageId: string | null | undefined,
+  currentUserId: string
+): string | null {
+  if (!lastReadMessageId) return null;
+  const idx = history.findIndex((m) => m.id === lastReadMessageId);
+  if (idx === -1) return null;
+  for (let i = idx + 1; i < history.length; i++) {
+    const m = history[i];
+    if (m.type === "message" && m.userId !== currentUserId) {
+      return m.id;
+    }
+  }
+  return null;
+}
 
 export default function HomePage() {
   const { data: session, status, update: updateSession } = useSession();
@@ -41,8 +75,19 @@ export default function HomePage() {
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [typingUsers, setTypingUsers] = useState<TypingUser[]>([]);
+  const [unreadByRoom, setUnreadByRoom] = useState<
+    Record<string, RoomUnreadCount>
+  >({});
+  const [unreadDividerMessageId, setUnreadDividerMessageId] = useState<
+    string | null
+  >(null);
+  const [readStates, setReadStates] = useState<RoomReadState[]>([]);
+  const [searchedMembers, setSearchedMembers] = useState<RoomMemberSummary[]>(
+    []
+  );
   const [notice, setNotice] = useState<string | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [tabHidden, setTabHidden] = useState(false);
 
   const currentUser = session?.user;
   const username =
@@ -50,10 +95,39 @@ export default function HomePage() {
     currentUser?.email?.split("@")[0] ||
     "User";
   const avatarColor = currentUser?.avatarColor || "#6366f1";
+  const avatarMode: AvatarMode = currentUser?.avatarMode ?? "PHOTO";
+  const readReceipts = currentUser?.readReceipts ?? true;
   const initialRoom = currentUser?.lastRoomId || "general";
 
   const currentRoomRef = useRef(initialRoom);
   const initializedRoomRef = useRef(false);
+  const sendTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map()
+  );
+
+  // Track hidden/focused state for document.title "(N)" unread prefix
+  useEffect(() => {
+    const updateHidden = () => {
+      setTabHidden(document.visibilityState !== "visible" || !document.hasFocus());
+    };
+    document.addEventListener("visibilitychange", updateHidden);
+    window.addEventListener("blur", updateHidden);
+    window.addEventListener("focus", updateHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", updateHidden);
+      window.removeEventListener("blur", updateHidden);
+      window.removeEventListener("focus", updateHidden);
+    };
+  }, []);
+
+  const totalUnreadCount = useMemo(
+    () =>
+      Object.values(unreadByRoom).reduce(
+        (sum, entry) => sum + (entry.unread || 0),
+        0
+      ),
+    [unreadByRoom]
+  );
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -67,9 +141,11 @@ export default function HomePage() {
           ? room.name
           : `#${room.name}`
         : `#${currentRoomId}`;
-      document.title = `${label} · PulseChat`;
+      const prefix =
+        tabHidden && totalUnreadCount > 0 ? `(${totalUnreadCount}) ` : "";
+      document.title = `${prefix}${label} · PulseChat`;
     }
-  }, [status, currentRoomId, rooms]);
+  }, [status, currentRoomId, rooms, tabHidden, totalUnreadCount]);
 
   useEffect(() => {
     if (status === "authenticated" && !initializedRoomRef.current) {
@@ -84,8 +160,19 @@ export default function HomePage() {
   }, [status, session?.user?.lastRoomId]);
 
   useEffect(() => {
+    const timers = sendTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
     if (status !== "authenticated" || !session?.user?.id) return;
 
+    const userId = session.user.id;
     const socket = getSocket();
 
     const onConnect = () => {
@@ -99,6 +186,8 @@ export default function HomePage() {
           currentRoomRef.current = "general";
           setCurrentRoomId("general");
           setMessages([]);
+          setReadStates([]);
+          setUnreadDividerMessageId(null);
           setHasMoreHistory(false);
           setNextHistoryCursor(null);
           setLoadingMoreHistory(false);
@@ -134,30 +223,145 @@ export default function HomePage() {
       );
     };
 
+    const onUnreadCounts = (counts: RoomUnreadCount[]) => {
+      const next: Record<string, RoomUnreadCount> = {};
+      for (const c of counts) {
+        next[c.roomId] = c;
+      }
+      setUnreadByRoom(next);
+    };
+
+    const onUnreadUpdate = (payload: UnreadUpdatePayload) => {
+      setUnreadByRoom((prev) => {
+        const curr = prev[payload.roomId] ?? {
+          roomId: payload.roomId,
+          unread: 0,
+          mentions: 0,
+        };
+        const unread =
+          payload.unread !== undefined
+            ? payload.unread
+            : Math.max(0, curr.unread + (payload.unreadDelta ?? 0));
+        const mentions =
+          payload.mentions !== undefined
+            ? payload.mentions
+            : Math.max(0, curr.mentions + (payload.mentionDelta ?? 0));
+        return {
+          ...prev,
+          [payload.roomId]: { roomId: payload.roomId, unread, mentions },
+        };
+      });
+    };
+
     const onRoomHistory = ({
       roomId,
       messages: history,
       hasMore,
       nextCursor,
+      lastReadMessageId,
+      readStates: initialReadStates,
     }: {
       roomId: string;
       messages: ChatMessage[];
       hasMore: boolean;
       nextCursor: string | null;
+      lastReadMessageId?: string | null;
+      readStates?: RoomReadState[];
     }) => {
       if (roomId === currentRoomRef.current) {
-        setMessages(history);
+        setMessages((prev) => {
+          // Keep any failed/sending local messages for this room across reconnects
+          const failedLocal = prev.filter(
+            (m) =>
+              m.roomId === roomId &&
+              (m.deliveryStatus === "failed" || m.deliveryStatus === "sending") &&
+              !history.some((h) => h.clientId && h.clientId === m.clientId)
+          );
+          return [...history, ...failedLocal];
+        });
         setHasMoreHistory(hasMore);
         setNextHistoryCursor(nextCursor);
         setLoadingMoreHistory(false);
         setLoadingHistory(false);
+        setReadStates(initialReadStates ?? []);
+        setUnreadDividerMessageId(
+          findFirstUnreadMessageId(history, lastReadMessageId, userId)
+        );
       }
     };
 
     const onNewMessage = (msg: ChatMessage) => {
       if (msg.roomId === currentRoomRef.current) {
-        setMessages((prev) => [...prev, msg]);
+        setMessages((prev) => {
+          if (msg.clientId) {
+            const optimisticIdx = prev.findIndex(
+              (m) => m.clientId === msg.clientId
+            );
+            if (optimisticIdx !== -1) {
+              const copy = [...prev];
+              copy[optimisticIdx] = { ...msg, deliveryStatus: "sent" };
+              return copy;
+            }
+          }
+          if (prev.some((m) => m.id === msg.id)) {
+            return prev;
+          }
+          return [...prev, msg];
+        });
       }
+
+      // Opt-in browser Notification for mentions when tab is hidden
+      if (
+        msg.type === "message" &&
+        msg.userId !== userId &&
+        msg.mentionedUserIds?.includes(userId) &&
+        typeof document !== "undefined" &&
+        document.visibilityState !== "visible" &&
+        typeof Notification !== "undefined" &&
+        Notification.permission === "granted"
+      ) {
+        try {
+          if (
+            window.localStorage.getItem(MENTION_NOTIFICATIONS_STORAGE_KEY) ===
+            "true"
+          ) {
+            const body =
+              msg.content.length > 120
+                ? `${msg.content.slice(0, 120)}…`
+                : msg.content;
+            new Notification(`${msg.sender} mentioned you`, { body });
+          }
+        } catch {
+          // Ignore Notification / storage errors
+        }
+      }
+    };
+
+    const onReadUpdate = (payload: ReadUpdatePayload) => {
+      if (payload.roomId !== currentRoomRef.current) return;
+      if (payload.userId === userId) return;
+      setReadStates((prev) => {
+        const idx = prev.findIndex((r) => r.userId === payload.userId);
+        const updated: RoomReadState = {
+          userId: payload.userId,
+          username:
+            payload.username ?? prev[idx]?.username ?? "Member",
+          avatarColor:
+            payload.avatarColor ?? prev[idx]?.avatarColor ?? "#6366f1",
+          avatarImage:
+            payload.avatarImage !== undefined
+              ? payload.avatarImage
+              : (prev[idx]?.avatarImage ?? null),
+          avatarMode:
+            payload.avatarMode ?? prev[idx]?.avatarMode ?? "PHOTO",
+          lastReadMessageId: payload.lastReadMessageId,
+          readAt: payload.readAt,
+        };
+        if (idx === -1) return [...prev, updated];
+        const copy = [...prev];
+        copy[idx] = updated;
+        return copy;
+      });
     };
 
     const onRoomUsers = (list: OnlineUser[]) => {
@@ -174,6 +378,8 @@ export default function HomePage() {
         currentRoomRef.current = "general";
         setCurrentRoomId("general");
         setMessages([]);
+        setReadStates([]);
+        setUnreadDividerMessageId(null);
         setHasMoreHistory(false);
         setNextHistoryCursor(null);
         setTypingUsers([]);
@@ -191,8 +397,11 @@ export default function HomePage() {
     socket.on("connect_error", onConnectError);
     socket.on("rooms_list", onRoomsList);
     socket.on("room_counts", onRoomCounts);
+    socket.on("unread_counts", onUnreadCounts);
+    socket.on("unread_update", onUnreadUpdate);
     socket.on("room_history", onRoomHistory);
     socket.on("new_message", onNewMessage);
+    socket.on("read_update", onReadUpdate);
     socket.on("room_users", onRoomUsers);
     socket.on("typing_update", onTypingUpdate);
     socket.on("room_deleted", onRoomDeleted);
@@ -210,8 +419,11 @@ export default function HomePage() {
       socket.off("connect_error", onConnectError);
       socket.off("rooms_list", onRoomsList);
       socket.off("room_counts", onRoomCounts);
+      socket.off("unread_counts", onUnreadCounts);
+      socket.off("unread_update", onUnreadUpdate);
       socket.off("room_history", onRoomHistory);
       socket.off("new_message", onNewMessage);
+      socket.off("read_update", onReadUpdate);
       socket.off("room_users", onRoomUsers);
       socket.off("typing_update", onTypingUpdate);
       socket.off("room_deleted", onRoomDeleted);
@@ -222,6 +434,9 @@ export default function HomePage() {
   const onRoomOptimisticSwitch = useCallback((targetId: string) => {
     setCurrentRoomId(targetId);
     setMessages([]);
+    setReadStates([]);
+    setUnreadDividerMessageId(null);
+    setSearchedMembers([]);
     setHasMoreHistory(false);
     setNextHistoryCursor(null);
     setLoadingMoreHistory(false);
@@ -251,12 +466,16 @@ export default function HomePage() {
     async (
       name: string,
       color: string,
-      avatarMode?: AvatarMode
+      nextAvatarMode?: AvatarMode,
+      nextReadReceipts?: boolean
     ): Promise<string | null> => {
       const parsed = updateProfileSchema.safeParse({
         name,
         avatarColor: color,
-        ...(avatarMode ? { avatarMode } : {}),
+        ...(nextAvatarMode ? { avatarMode: nextAvatarMode } : {}),
+        ...(nextReadReceipts !== undefined
+          ? { readReceipts: nextReadReceipts }
+          : {}),
       });
       if (!parsed.success) {
         return formatZodError(parsed.error);
@@ -273,7 +492,6 @@ export default function HomePage() {
       }
 
       await updateSession();
-      // Reconnect socket so handshake refreshes socket.data.user
       const socket = getSocket();
       socket.disconnect();
       setTimeout(() => socket.connect(), PROFILE_RECONNECT_DELAY_MS);
@@ -282,17 +500,153 @@ export default function HomePage() {
     [updateSession]
   );
 
-  const handleSendMessage = useCallback((content: string) => {
-    const parsed = sendMessageSchema.safeParse({ content });
-    if (!parsed.success) {
-      setNotice(formatZodError(parsed.error));
-      return;
-    }
-    const socket = getSocket();
-    socket.emit("send_message", parsed.data, (res) => {
-      if (res && !res.ok && res.error) {
-        setNotice(res.error);
+  const emitMessageWithTracking = useCallback(
+    (
+      content: string,
+      mentionedUserIds: string[] | undefined,
+      clientId: string
+    ) => {
+      const parsed = sendMessageSchema.safeParse({
+        content,
+        clientId,
+        ...(mentionedUserIds && mentionedUserIds.length > 0
+          ? { mentionedUserIds }
+          : {}),
+      });
+      if (!parsed.success) {
+        setNotice(formatZodError(parsed.error));
+        return;
       }
+
+      const existingTimer = sendTimersRef.current.get(clientId);
+      if (existingTimer) clearTimeout(existingTimer);
+
+      const timeout = setTimeout(() => {
+        sendTimersRef.current.delete(clientId);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.clientId === clientId && m.deliveryStatus === "sending"
+              ? { ...m, deliveryStatus: "failed" }
+              : m
+          )
+        );
+      }, SEND_ACK_TIMEOUT_MS);
+      sendTimersRef.current.set(clientId, timeout);
+
+      const socket = getSocket();
+      socket.emit("send_message", parsed.data, (res) => {
+        const timer = sendTimersRef.current.get(clientId);
+        if (timer) {
+          clearTimeout(timer);
+          sendTimersRef.current.delete(clientId);
+        }
+
+        if (res?.ok && res.message) {
+          setMessages((prev) => {
+            const idx = prev.findIndex((m) => m.clientId === clientId);
+            if (idx === -1) return prev;
+            const copy = [...prev];
+            copy[idx] = { ...res.message!, deliveryStatus: "sent" };
+            return copy;
+          });
+        } else {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.clientId === clientId ? { ...m, deliveryStatus: "failed" } : m
+            )
+          );
+          if (res?.error) {
+            setNotice(res.error);
+          }
+        }
+      });
+    },
+    []
+  );
+
+  const handleSendMessage = useCallback(
+    (content: string, mentionedUserIds?: string[]) => {
+      if (!currentUser?.id) return;
+      const clientId = makeClientId();
+      const optimistic: ChatMessage = {
+        id: `optimistic-${clientId}`,
+        type: "message",
+        sender: username,
+        senderId: socketId,
+        userId: currentUser.id,
+        clientId,
+        avatarColor,
+        avatarImage: currentUser.image ?? null,
+        avatarMode,
+        mentionedUserIds,
+        deliveryStatus: "sending",
+        content,
+        roomId: currentRoomRef.current,
+        timestamp: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, optimistic]);
+      emitMessageWithTracking(content, mentionedUserIds, clientId);
+    },
+    [
+      currentUser?.id,
+      currentUser?.image,
+      username,
+      socketId,
+      avatarColor,
+      avatarMode,
+      emitMessageWithTracking,
+    ]
+  );
+
+  const handleRetryMessage = useCallback(
+    (failedMsg: ChatMessage) => {
+      const clientId = failedMsg.clientId || makeClientId();
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === failedMsg.id || (m.clientId && m.clientId === clientId)
+            ? { ...m, clientId, deliveryStatus: "sending" }
+            : m
+        )
+      );
+      emitMessageWithTracking(
+        failedMsg.content,
+        failedMsg.mentionedUserIds,
+        clientId
+      );
+    },
+    [emitMessageWithTracking]
+  );
+
+  const handleSearchMembers = useCallback((query: string) => {
+    const roomId = currentRoomRef.current;
+    getSocket().emit(
+      "room_members",
+      { roomId, query, limit: MAX_ROOM_MEMBERS_QUERY_LIMIT },
+      (res) => {
+        if (roomId !== currentRoomRef.current) return;
+        if (res?.ok && res.members) {
+          setSearchedMembers(res.members);
+        }
+      }
+    );
+  }, []);
+
+  const handleMarkRead = useCallback((roomId: string, messageId: string) => {
+    getSocket().emit("mark_read", { roomId, messageId });
+    setUnreadByRoom((prev) => ({
+      ...prev,
+      [roomId]: { roomId, unread: 0, mentions: 0 },
+    }));
+  }, []);
+
+  const handleMarkAllRead = useCallback(() => {
+    getSocket().emit("mark_all_read", {});
+    setUnreadByRoom((prev) => {
+      const next: Record<string, RoomUnreadCount> = {};
+      for (const key of Object.keys(prev)) {
+        next[key] = { roomId: key, unread: 0, mentions: 0 };
+      }
+      return next;
     });
   }, []);
 
@@ -349,11 +703,16 @@ export default function HomePage() {
       username={username}
       avatarColor={avatarColor}
       avatarImage={currentUser.image ?? null}
-      avatarMode={currentUser.avatarMode ?? "PHOTO"}
+      avatarMode={avatarMode}
+      readReceipts={readReceipts}
       socketId={socketId}
       connected={connected}
       currentRoomId={currentRoomId}
       rooms={rooms}
+      unreadByRoom={unreadByRoom}
+      unreadDividerMessageId={unreadDividerMessageId}
+      readStates={readStates}
+      mentionCandidates={searchedMembers}
       messages={messages}
       hasMoreHistory={hasMoreHistory}
       loadingMoreHistory={loadingMoreHistory}
@@ -369,6 +728,11 @@ export default function HomePage() {
       onDeleteRoom={handleDeleteRoom}
       onUpdateProfile={handleUpdateProfile}
       onSendMessage={handleSendMessage}
+      onRetryMessage={handleRetryMessage}
+      onSearchMembers={handleSearchMembers}
+      onMarkRead={handleMarkRead}
+      onMarkAllRead={handleMarkAllRead}
+      onClearUnreadDivider={() => setUnreadDividerMessageId(null)}
       onLoadMoreHistory={handleLoadMoreHistory}
       onTypingStart={handleTypingStart}
       onTypingStop={handleTypingStop}

@@ -1,14 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDrawers } from "@/hooks/useDrawers";
 import { useMessageScroll } from "@/hooks/useMessageScroll";
+import { useReadReceipts } from "@/hooks/useReadReceipts";
 import { useTypingEmitter } from "@/hooks/useTypingEmitter";
 import type {
   AvatarMode,
   ChatMessage,
   OnlineUser,
+  RoomMemberSummary,
+  RoomReadState,
   RoomSummary,
+  RoomUnreadCount,
   TypingUser,
 } from "@/types/chat";
 import ChannelSidebar from "./ChannelSidebar";
@@ -31,10 +35,15 @@ export interface ChatWorkspaceProps {
   avatarColor: string;
   avatarImage?: string | null;
   avatarMode?: AvatarMode;
+  readReceipts?: boolean;
   socketId: string | undefined;
   connected: boolean;
   currentRoomId: string;
   rooms: RoomSummary[];
+  unreadByRoom?: Record<string, RoomUnreadCount>;
+  unreadDividerMessageId?: string | null;
+  readStates?: RoomReadState[];
+  mentionCandidates?: RoomMemberSummary[];
   messages: ChatMessage[];
   hasMoreHistory?: boolean;
   loadingMoreHistory?: boolean;
@@ -58,9 +67,15 @@ export interface ChatWorkspaceProps {
   onUpdateProfile?: (
     name: string,
     avatarColor: string,
-    avatarMode: AvatarMode
+    avatarMode: AvatarMode,
+    readReceipts?: boolean
   ) => Promise<string | null>;
-  onSendMessage: (content: string) => void;
+  onSendMessage: (content: string, mentionedUserIds?: string[]) => void;
+  onRetryMessage?: (message: ChatMessage) => void;
+  onSearchMembers?: (query: string) => void;
+  onMarkRead?: (roomId: string, messageId: string) => void;
+  onMarkAllRead?: () => void;
+  onClearUnreadDivider?: () => void;
   onLoadMoreHistory?: () => void;
   onTypingStart: () => void;
   onTypingStop: () => void;
@@ -73,10 +88,15 @@ export default function ChatWorkspace({
   avatarColor,
   avatarImage,
   avatarMode = "PHOTO",
+  readReceipts = true,
   socketId,
   connected,
   currentRoomId,
   rooms,
+  unreadByRoom,
+  unreadDividerMessageId = null,
+  readStates = [],
+  mentionCandidates = [],
   messages,
   hasMoreHistory = false,
   loadingMoreHistory = false,
@@ -92,6 +112,11 @@ export default function ChatWorkspace({
   onDeleteRoom,
   onUpdateProfile,
   onSendMessage,
+  onRetryMessage,
+  onSearchMembers,
+  onMarkRead,
+  onMarkAllRead,
+  onClearUnreadDivider,
   onLoadMoreHistory,
   onTypingStart,
   onTypingStop,
@@ -142,6 +167,27 @@ export default function ChatWorkspace({
     onLoadMoreHistory,
   });
 
+  const noopMarkRead = useCallback(() => {}, []);
+  const { checkAndMarkRead } = useReadReceipts({
+    roomId: currentRoomId,
+    messages,
+    connected,
+    feedRef,
+    hasJumpToLatest: unreadBelowCount > 0,
+    onMarkRead: onMarkRead ?? noopMarkRead,
+    onReachedBottom: onClearUnreadDivider,
+  });
+
+  const handleCombinedScroll = useCallback(() => {
+    handleFeedScroll();
+    checkAndMarkRead();
+  }, [handleFeedScroll, checkAndMarkRead]);
+
+  const handleCombinedJump = useCallback(() => {
+    handleJumpToLatest();
+    onClearUnreadDivider?.();
+  }, [handleJumpToLatest, onClearUnreadDivider]);
+
   const { notifyDraftChange, stopTyping } = useTypingEmitter({
     currentRoomId,
     onTypingStart,
@@ -161,6 +207,46 @@ export default function ChatWorkspace({
     onLoadMoreHistory?.();
   }, [capturePrependSnapshot, onLoadMoreHistory]);
 
+  const combinedMentionCandidates = useMemo(() => {
+    const byId = new Map<string, RoomMemberSummary>();
+    for (const u of onlineUsers) {
+      byId.set(u.userId, {
+        userId: u.userId,
+        username: u.username,
+        avatarColor: u.avatarColor,
+        avatarImage: u.avatarImage ?? null,
+        avatarMode: u.avatarMode ?? "PHOTO",
+      });
+    }
+    for (const m of mentionCandidates) {
+      if (!byId.has(m.userId)) {
+        byId.set(m.userId, m);
+      }
+    }
+    return Array.from(byId.values());
+  }, [onlineUsers, mentionCandidates]);
+
+  const mentionNamesById = useMemo(() => {
+    const map: Record<string, string> = {
+      [currentUserId]: username,
+    };
+    for (const u of onlineUsers) {
+      map[u.userId] = u.username;
+    }
+    for (const m of mentionCandidates) {
+      map[m.userId] = m.username;
+    }
+    for (const r of readStates) {
+      map[r.userId] = r.username;
+    }
+    for (const msg of messages) {
+      if (msg.userId && msg.sender) {
+        map[msg.userId] = msg.sender;
+      }
+    }
+    return map;
+  }, [currentUserId, username, onlineUsers, mentionCandidates, readStates, messages]);
+
   const roomName = activeRoom?.name || currentRoomId;
   const isPrivate = Boolean(activeRoom?.isPrivate);
 
@@ -178,11 +264,13 @@ export default function ChatWorkspace({
         onClose={closeRoomsDrawer}
         rooms={rooms}
         currentRoomId={currentRoomId}
+        unreadByRoom={unreadByRoom}
         onSelectRoom={handleSelectRoom}
         onOpenCreateRoom={() => {
           closeRoomsDrawer();
           setCreatingRoom(true);
         }}
+        onMarkAllRead={onMarkAllRead}
         username={username}
         avatarColor={avatarColor}
         avatarImage={avatarImage}
@@ -231,14 +319,19 @@ export default function ChatWorkspace({
           hasMoreHistory={hasMoreHistory}
           loadingMoreHistory={loadingMoreHistory}
           loadingHistory={loadingHistory}
-          onScroll={handleFeedScroll}
+          unreadDividerMessageId={unreadDividerMessageId}
+          readStates={readStates}
+          showReadReceipts={readReceipts}
+          mentionNamesById={mentionNamesById}
+          onRetryMessage={onRetryMessage}
+          onScroll={handleCombinedScroll}
           onLoadMore={handleManualLoadMore}
         />
 
         <div className="px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] shrink-0 relative">
           <JumpToLatestPill
             count={unreadBelowCount}
-            onClick={handleJumpToLatest}
+            onClick={handleCombinedJump}
           />
 
           <TypingIndicator otherTyping={otherTyping} />
@@ -246,6 +339,8 @@ export default function ChatWorkspace({
           <MessageComposer
             connected={connected}
             roomLabel={isPrivate ? roomName : `#${roomName}`}
+            mentionCandidates={combinedMentionCandidates}
+            onSearchMembers={onSearchMembers}
             onSendMessage={onSendMessage}
             onDraftChange={notifyDraftChange}
             onStopTyping={stopTyping}
@@ -293,6 +388,7 @@ export default function ChatWorkspace({
           initialName={username}
           initialColor={avatarColor}
           initialAvatarMode={avatarMode}
+          initialReadReceipts={readReceipts}
           avatarImage={avatarImage}
           onUpdateProfile={onUpdateProfile}
         />

@@ -20,13 +20,15 @@ model User {
   image         String?
   avatarColor   String     @default("#6366f1")
   avatarMode    AvatarMode @default(PHOTO)
+  readReceipts  Boolean    @default(true)
   lastRoomId    String?
 
   accounts    Account[]
   sessions    Session[]
-  ownedRooms  Room[]       @relation("RoomOwner")
+  ownedRooms  Room[]           @relation("RoomOwner")
   memberships Membership[]
   messages    Message[]
+  mentions    MessageMention[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -90,14 +92,16 @@ model Room {
 }
 
 model Membership {
-  id         String   @id @default(cuid())
-  userId     String
-  roomId     String
-  lastReadAt DateTime @default(now())
-  role       String   @default("member")
+  id                String   @id @default(cuid())
+  userId            String
+  roomId            String
+  lastReadAt        DateTime @default(now())
+  lastReadMessageId String?
+  role              String   @default("member")
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  room            Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  lastReadMessage Message? @relation("MembershipLastRead", fields: [lastReadMessageId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
 
@@ -108,14 +112,31 @@ model Message {
   id                String   @id @default(cuid())
   roomId            String
   userId            String?
+  clientId          String?
   senderName        String
   senderAvatarColor String?
   content           String   @db.Text
   type              String   @default("message")
   createdAt         DateTime @default(now())
 
-  room Room  @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+  room              Room             @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user              User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  mentions          MessageMention[]
+  readByMemberships Membership[]     @relation("MembershipLastRead")
 
+  @@unique([userId, clientId])
   @@index([roomId, createdAt(sort: Desc)])
+}
+
+model MessageMention {
+  id        String   @id @default(cuid())
+  messageId String
+  userId    String
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId])
 }

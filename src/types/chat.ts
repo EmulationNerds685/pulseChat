@@ -5,17 +5,22 @@ import type {
   editRoomSchema,
   joinRoomSchema,
   loadMoreHistorySchema,
+  markAllReadSchema,
+  markReadSchema,
+  roomMembersSchema,
   sendMessageSchema,
   updateProfileSchema,
 } from "./schemas";
 
 export type AvatarMode = "PHOTO" | "COLOR";
+export type MessageDeliveryStatus = "sending" | "sent" | "failed";
 
 export interface AuthenticatedUser {
   id: string;
   username: string;
   avatarColor: string;
   avatarMode?: AvatarMode;
+  readReceipts?: boolean;
   email?: string | null;
   image?: string | null;
   lastRoomId?: string | null;
@@ -27,9 +32,12 @@ export interface ChatMessage {
   sender: string;
   senderId?: string;
   userId?: string;
+  clientId?: string;
   avatarColor?: string;
   avatarImage?: string | null;
   avatarMode?: AvatarMode;
+  mentionedUserIds?: string[];
+  deliveryStatus?: MessageDeliveryStatus;
   content: string;
   roomId: string;
   timestamp: string;
@@ -53,6 +61,49 @@ export interface OnlineUser {
   avatarMode?: AvatarMode;
 }
 
+export interface RoomMemberSummary {
+  userId: string;
+  username: string;
+  avatarColor: string;
+  avatarImage?: string | null;
+  avatarMode?: AvatarMode;
+}
+
+export interface RoomUnreadCount {
+  roomId: string;
+  unread: number;
+  mentions: number;
+}
+
+export interface UnreadUpdatePayload {
+  roomId: string;
+  unread?: number;
+  mentions?: number;
+  unreadDelta?: number;
+  mentionDelta?: number;
+}
+
+export interface RoomReadState {
+  userId: string;
+  username: string;
+  avatarColor: string;
+  avatarImage?: string | null;
+  avatarMode?: AvatarMode;
+  lastReadMessageId: string;
+  readAt: string;
+}
+
+export interface ReadUpdatePayload {
+  roomId: string;
+  userId: string;
+  username?: string;
+  avatarColor?: string;
+  avatarImage?: string | null;
+  avatarMode?: AvatarMode;
+  lastReadMessageId: string;
+  readAt: string;
+}
+
 export interface TypingUser {
   id: string;
   username: string;
@@ -69,6 +120,8 @@ export interface RoomHistoryPayload {
   messages: ChatMessage[];
   hasMore: boolean;
   nextCursor: string | null;
+  lastReadMessageId?: string | null;
+  readStates?: RoomReadState[];
 }
 
 export type LoadMoreHistoryPayload = z.input<typeof loadMoreHistorySchema>;
@@ -119,6 +172,29 @@ export type SendMessagePayload = z.input<typeof sendMessageSchema>;
 export interface SendMessageAck {
   ok: boolean;
   message?: ChatMessage;
+  clientId?: string;
+  error?: string;
+}
+
+export type MarkReadPayload = z.input<typeof markReadSchema>;
+
+export interface MarkReadAck {
+  ok: boolean;
+  error?: string;
+}
+
+export type MarkAllReadPayload = z.input<typeof markAllReadSchema>;
+
+export interface MarkAllReadAck {
+  ok: boolean;
+  error?: string;
+}
+
+export type RoomMembersPayload = z.input<typeof roomMembersSchema>;
+
+export interface RoomMembersAck {
+  ok: boolean;
+  members?: RoomMemberSummary[];
   error?: string;
 }
 
@@ -131,7 +207,10 @@ export type RateLimitedEvent =
   | "delete_room"
   | "join_room"
   | "typing_start"
-  | "load_more_history";
+  | "load_more_history"
+  | "mark_read"
+  | "mark_all_read"
+  | "room_members";
 
 export interface RateLimitedPayload {
   event: RateLimitedEvent;
@@ -148,6 +227,9 @@ export interface ServerToClientEvents {
   typing_update: (users: TypingUser[]) => void;
   room_deleted: (payload: { roomId: string }) => void;
   rate_limited: (payload: RateLimitedPayload) => void;
+  unread_counts: (counts: RoomUnreadCount[]) => void;
+  unread_update: (payload: UnreadUpdatePayload) => void;
+  read_update: (payload: ReadUpdatePayload) => void;
 }
 
 export interface ClientToServerEvents {
@@ -174,6 +256,18 @@ export interface ClientToServerEvents {
   load_more_history: (
     payload: LoadMoreHistoryPayload,
     ack?: (res: LoadMoreHistoryAck) => void
+  ) => void;
+  mark_read: (
+    payload: MarkReadPayload,
+    ack?: (res: MarkReadAck) => void
+  ) => void;
+  mark_all_read: (
+    payload?: MarkAllReadPayload,
+    ack?: (res: MarkAllReadAck) => void
+  ) => void;
+  room_members: (
+    payload: RoomMembersPayload,
+    ack?: (res: RoomMembersAck) => void
   ) => void;
   typing_start: () => void;
   typing_stop: () => void;

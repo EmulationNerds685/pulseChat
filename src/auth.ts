@@ -11,6 +11,7 @@ declare module "next-auth" {
       id: string;
       avatarColor: string;
       avatarMode: AvatarMode;
+      readReceipts: boolean;
       lastRoomId: string | null;
     } & DefaultSession["user"];
   }
@@ -18,6 +19,7 @@ declare module "next-auth" {
   interface User {
     avatarColor?: string;
     avatarMode?: AvatarMode;
+    readReceipts?: boolean;
     lastRoomId?: string | null;
   }
 }
@@ -38,6 +40,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth(() => ({
         session.user.id = user.id;
         session.user.avatarColor = user.avatarColor ?? "#6366f1";
         session.user.avatarMode = user.avatarMode ?? "PHOTO";
+        session.user.readReceipts = user.readReceipts ?? true;
         session.user.lastRoomId = user.lastRoomId ?? null;
       }
       return session;

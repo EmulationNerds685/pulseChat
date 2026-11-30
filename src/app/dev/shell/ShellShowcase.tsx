@@ -11,7 +11,22 @@ import ProfileModal from "@/components/chat/ProfileModal";
 import RoomHeader from "@/components/chat/RoomHeader";
 import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import type { AvatarMode, OnlineUser, RoomSummary } from "@/types/chat";
+import type {
+  AvatarMode,
+  OnlineUser,
+  RoomSummary,
+  RoomUnreadCount,
+} from "@/types/chat";
+
+const INITIAL_UNREAD_BY_ROOM: Record<string, RoomUnreadCount> = {
+  general: { roomId: "general", unread: 4, mentions: 1 },
+  "very-long-channel-name24": {
+    roomId: "very-long-channel-name24",
+    unread: 120,
+    mentions: 2,
+  },
+  engineering: { roomId: "engineering", unread: 2, mentions: 0 },
+};
 
 const OWNER_ID = "dev-owner-1";
 
@@ -104,7 +119,11 @@ export default function ShellShowcase() {
   const [username, setUsername] = useState("Alex Rivera");
   const [avatarColor, setAvatarColor] = useState("#6366f1");
   const [avatarMode, setAvatarMode] = useState<AvatarMode>("COLOR");
+  const [readReceipts, setReadReceipts] = useState(true);
   const [hasOAuthPhoto, setHasOAuthPhoto] = useState(true);
+  const [unreadByRoom, setUnreadByRoom] = useState<
+    Record<string, RoomUnreadCount>
+  >(INITIAL_UNREAD_BY_ROOM);
 
   const rooms = manyRooms ? FIFTEEN_ROOMS : THREE_ROOMS;
   const activeRoom = rooms.find((r) => r.id === currentRoomId) ?? rooms[0];
@@ -184,6 +203,19 @@ export default function ShellShowcase() {
           <Button
             size="sm"
             variant="secondary"
+            onClick={() =>
+              setUnreadByRoom((prev) =>
+                Object.values(prev).some((u) => u.unread > 0)
+                  ? {}
+                  : INITIAL_UNREAD_BY_ROOM
+              )
+            }
+          >
+            Toggle Unreads
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
             onClick={() => setProfileOpen(true)}
           >
             Profile Modal
@@ -203,11 +235,13 @@ export default function ShellShowcase() {
             onClose={() => setRoomsDrawerOpen(false)}
             rooms={rooms}
             currentRoomId={activeRoom.id}
+            unreadByRoom={unreadByRoom}
             onSelectRoom={(id) => {
               setCurrentRoomId(id);
               setRoomsDrawerOpen(false);
             }}
             onOpenCreateRoom={() => setCreateOpen(true)}
+            onMarkAllRead={() => setUnreadByRoom({})}
             username={username}
             avatarColor={avatarColor}
             avatarImage={
@@ -284,13 +318,15 @@ export default function ShellShowcase() {
         initialName={username}
         initialColor={avatarColor}
         initialAvatarMode={avatarMode}
+        initialReadReceipts={readReceipts}
         avatarImage={
           hasOAuthPhoto ? "https://avatars.githubusercontent.com/u/1?v=4" : null
         }
-        onUpdateProfile={async (nextName, nextColor, nextMode) => {
+        onUpdateProfile={async (nextName, nextColor, nextMode, nextReceipts) => {
           setUsername(nextName);
           setAvatarColor(nextColor);
           setAvatarMode(nextMode);
+          if (nextReceipts !== undefined) setReadReceipts(nextReceipts);
           return null;
         }}
       />
