@@ -166,6 +166,13 @@ export default function ChatWorkspace({
 
   return (
     <div className="h-dvh flex bg-canvas text-text overflow-hidden">
+      <a
+        href="#chat-main"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-control focus:bg-accent focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-on-accent focus:shadow-lg"
+      >
+        Skip to chat
+      </a>
+
       <ChannelSidebar
         open={showRoomsDrawer}
         onClose={closeRoomsDrawer}
@@ -189,7 +196,12 @@ export default function ChatWorkspace({
         onLeave={onLeave}
       />
 
-      <main className="flex-1 flex flex-col min-w-0 bg-canvas">
+      <main
+        id="chat-main"
+        tabIndex={-1}
+        aria-label="Chat feed"
+        className="flex-1 flex flex-col min-w-0 bg-canvas focus:outline-none"
+      >
         <RoomHeader
           activeRoom={activeRoom}
           currentRoomId={currentRoomId}

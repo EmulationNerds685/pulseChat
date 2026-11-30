@@ -86,6 +86,7 @@ export default function CreateRoomModal({
             <input
               id="create-room-name"
               type="text"
+              required
               maxLength={MAX_ROOM_NAME_LENGTH}
               value={name}
               onChange={(e) => {
@@ -94,10 +95,15 @@ export default function CreateRoomModal({
               }}
               placeholder="design-critique"
               aria-invalid={Boolean(error)}
-              className="w-full rounded-control border border-border bg-canvas pl-9 pr-3 py-2 text-sm font-mono text-text placeholder:text-text-muted focus:border-accent-hover/70 focus:outline-none transition duration-fast"
+              aria-describedby={
+                error
+                  ? "create-room-error create-room-hint"
+                  : "create-room-hint"
+              }
+              className="w-full rounded-control border border-border bg-canvas pl-9 pr-3 py-2 text-sm font-mono text-text placeholder:text-text-muted focus:border-accent-hover/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-hover transition duration-fast"
             />
           </div>
-          <p className="text-2xs text-text-muted">
+          <p id="create-room-hint" className="text-2xs text-text-muted">
             {slugPreview ? (
               <>
                 Channel slug:{" "}
@@ -130,7 +136,7 @@ export default function CreateRoomModal({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="What is this room about?"
-            className="w-full resize-none rounded-control border border-border bg-canvas px-3 py-2 text-sm text-text placeholder:text-text-muted focus:border-accent-hover/70 focus:outline-none transition duration-fast"
+            className="w-full resize-none rounded-control border border-border bg-canvas px-3 py-2 text-sm text-text placeholder:text-text-muted focus:border-accent-hover/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-hover transition duration-fast"
           />
         </div>
 
@@ -174,6 +180,7 @@ export default function CreateRoomModal({
 
         {error && (
           <p
+            id="create-room-error"
             role="alert"
             className="rounded-control border border-danger/30 bg-danger-soft px-3 py-2 text-xs text-danger-text"
           >

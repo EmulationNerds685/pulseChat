@@ -20,12 +20,12 @@ export default function EmptyRoomState({
           <Hash className="h-6 w-6" aria-hidden="true" />
         )}
       </div>
-      <h3 className="text-lg font-semibold text-text">
+      <h2 className="text-lg font-semibold text-text">
         Welcome to{" "}
         <span className="font-mono text-accent-text">
           {isPrivate ? roomName : `#${roomName}`}
         </span>
-      </h3>
+      </h2>
       <p className="text-sm text-text-muted mt-1.5 max-w-md leading-relaxed">
         {isPrivate
           ? "This is the beginning of this private room. Send a message below to get started."

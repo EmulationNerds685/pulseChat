@@ -1,0 +1,69 @@
+# PulseChat Accessibility (WCAG 2.2 AA)
+
+This document records the accessibility architecture, automated checks, manual verification checklist, and known gaps for PulseChat.
+
+---
+
+## 1. What Is Covered
+
+- **Landmarks & Headings**
+  - Focus-visible **"Skip to chat"** link as the first focusable element in `ChatWorkspace`, targeting `<main id="chat-main" aria-label="Chat feed">`.
+  - One `<h1>` per screen (`RoomHeader` channel name in the workspace; `PulseChat` wordmark on sign-in, auth error, 404, and error boundary views) with logical heading order (`h1` → `h2`).
+  - Distinct labelled landmarks: `<aside aria-label="Channels">` / `<nav aria-label="Channels">`, `<main aria-label="Chat feed">`, `<aside aria-label="Online users">`.
+  - Unique `document.title` per route and active room (`Sign in · PulseChat`, `#room · PulseChat`, `Authentication Error · PulseChat`, `Page Not Found · PulseChat`).
+
+- **Keyboard Operability**
+  - Visible `:focus-visible` ring (`2px solid --accent-hover`) across all interactive controls, including text inputs and modal fields.
+  - Roving `tabIndex` with `ArrowUp` / `ArrowDown` / `Home` / `End` in `RoomList`, and arrow-key navigation in `ProfileModal`'s `Avatar style` and `Initials color` radiogroups.
+  - `Modal` and `Drawer` primitives provide focus traps, `Escape` dismissal, scrim click dismissal, and focus restoration to the triggering element.
+  - `Escape` dismisses the message action toolbar and mobile owner overflow menu.
+  - `MessageComposer` documents `Enter` / `Shift+Enter` via `aria-describedby` and guards against sending during IME composition.
+
+- **Screen Reader Semantics**
+  - Dedicated `role="log" aria-live="polite" aria-relevant="additions"` region in `MessageFeed` announces only newly arriving messages from other users (truncated to 160 characters), skipping initial history loads, history prepends, and the user's own messages.
+  - `TypingIndicator` debounces live-region announcements (400ms) in a polite `aria-live` region.
+  - `ConnectionBanner` and `NoticeBanner` use `role="status"` (`aria-live="polite"`).
+  - Icon-only buttons use TypeScript-enforced `IconButton` with required `aria-label`; decorative icons and adjacent avatars use `aria-hidden="true"` / `alt=""`.
+  - Active room uses `aria-current="page"`; room online counts include screen-reader text (`"3 online"`).
+
+- **Contrast, Target Size, Motion & Forced Colors**
+  - All 23 declared text/background color pairs and 7 UI/focus pairs in `src/app/globals.css` are programmatically tested against `>= 4.5:1` (text) and `>= 3.0:1` (UI components & focus rings).
+  - Interactive controls meet WCAG 2.2 `24×24` CSS px minimum (with `>= 40px` tap targets on primary mobile controls).
+  - `prefers-reduced-motion` disables CSS animations, skeleton pulse (`motion-safe:animate-pulse`), typing dot bounce (`motion-safe:animate-bounce`), and smooth scrolling.
+  - `@media (forced-colors: active)` rules preserve focus outlines, active channel borders, dialogs, menus, switches, and radio controls in Windows High Contrast mode.
+
+---
+
+## 2. How to Run Automated A11y Tests
+
+```bash
+# Run the full test suite (15 test files, 116 tests — includes axe-core + WCAG contrast tests)
+npm test
+
+# Run only the accessibility tests (41 tests)
+npx vitest run tests/a11y-axe.test.tsx tests/a11y-contrast.test.ts
+```
+
+- [tests/a11y-axe.test.tsx](tests/a11y-axe.test.tsx) (11 tests): runs `axe-core` via `vitest-axe` across Sign-in, Auth Error, 404, Error Boundary, Workspace Shell, all 4 Modals, Drawer, `MessageFeed`, and `MessageComposer`, plus roving `tabIndex` and live-log announcement tests.
+- [tests/a11y-contrast.test.ts](tests/a11y-contrast.test.ts) (30 tests): parses `:root` color tokens directly from `src/app/globals.css` (including alpha-blended soft status surfaces) and fails if any text pair drops below `4.5:1` or any UI/focus pair drops below `3.0:1`.
+
+---
+
+## 3. Manual Verification Checklist
+
+Automated tools catch ~30–40% of accessibility issues. Run these manual passes before major releases (dev fixtures are available at `/dev/ui`, `/dev/chat`, `/dev/shell`, and `/dev/states`):
+
+- [ ] **Keyboard-only pass:** Tab from page load through `"Skip to chat"`, channel list (`ArrowUp`/`ArrowDown`), header actions, message copy toolbar (`Escape` to dismiss), composer (`Enter` / `Shift+Enter`), modals (`Tab` trap + `Escape` + focus restore), and mobile drawers.
+- [ ] **Screen reader pass (NVDA on Windows / VoiceOver on macOS/iOS):** Verify new incoming messages from another tab announce once (`"Sender: message"`), own messages and history prepends do not announce, typing indicator announces without chatter, and modal titles/descriptions/errors are read.
+- [ ] **200% browser zoom & 320px reflow:** Verify no horizontal scrollbar, no clipped buttons, and readable text at 200% zoom and 320px–1280px viewports.
+- [ ] **Windows High Contrast (`forced-colors: active`):** Verify focus outlines, active channel indicator, modal borders, and toggle switches remain clearly visible.
+- [ ] **Reduced motion (`prefers-reduced-motion: reduce`):** Verify skeleton shimmer, typing dots, and smooth scroll are disabled.
+
+---
+
+## 4. Known Gaps (Honest Status)
+
+- **Live screen-reader testing (NVDA / VoiceOver / TalkBack):** Not yet manually verified with assistive technology; only DOM semantics and `axe-core` rules are verified in `jsdom`.
+- **Visual browser verification of `forced-colors` and 200% zoom:** CSS rules are implemented, but visual rendering in Windows High Contrast and 200% zoom still requires a manual browser pass.
+- **Avatar swatch colors with initials:** The 8 user-selectable avatar swatch colors (`#6366f1`, `#ec4899`, `#10b981`, `#f59e0b`, `#06b6d4`, `#8b5cf6`, `#f43f5e`, `#3b82f6`) are decorative avatars paired with adjacent text names (`aria-hidden="true"` when adjacent); bright swatches such as amber or cyan have lower contrast for white initials if viewed standalone.
+- **Mobile virtual keyboard viewport behavior:** Uses `h-dvh` and `env(safe-area-inset-bottom)`; physical iOS Safari / Android Chrome soft-keyboard testing is recommended.

@@ -26,6 +26,7 @@ export interface AvatarProps {
   size?: AvatarSize | number;
   variant?: AvatarVariant;
   status?: AvatarStatus;
+  decorative?: boolean;
   className?: string;
 }
 
@@ -43,6 +44,7 @@ export function Avatar({
   size = "md",
   variant = "auto",
   status,
+  decorative = false,
   className,
 }: AvatarProps) {
   const resolved =
@@ -64,7 +66,8 @@ export function Avatar({
   const avatarEl = showPhoto ? (
     <Image
       src={image!}
-      alt={name}
+      alt={decorative ? "" : name}
+      aria-hidden={decorative || undefined}
       width={resolved.px}
       height={resolved.px}
       className={cn(
@@ -75,6 +78,7 @@ export function Avatar({
     />
   ) : (
     <div
+      aria-hidden={decorative || undefined}
       className={cn(
         "rounded-full shrink-0 flex items-center justify-center font-bold text-on-accent shadow-sm",
         resolved.textClass,
@@ -85,7 +89,7 @@ export function Avatar({
         width: resolved.px,
         height: resolved.px,
       }}
-      title={name}
+      title={decorative ? undefined : name}
     >
       {getInitials(name)}
     </div>

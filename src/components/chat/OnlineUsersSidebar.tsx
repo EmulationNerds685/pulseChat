@@ -56,6 +56,7 @@ function OnlineUsersContent({
                   avatarMode={u.avatarMode}
                   size="sm"
                   status="online"
+                  decorative
                 />
                 <span className="text-sm text-text truncate">
                   {u.username}

@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { AppErrorView } from "@/app/error";
+import NotFound from "@/app/not-found";
 import AuthErrorView from "@/components/AuthErrorView";
 import JoinScreen from "@/components/JoinScreen";
 import MessageFeed from "@/components/chat/MessageFeed";
@@ -19,6 +20,7 @@ type ActiveTab =
   | "auth-errors"
   | "skeletons"
   | "error-boundary"
+  | "not-found"
   | "system-noise";
 
 const SYSTEM_NOISE_MESSAGES: ChatMessage[] = [
@@ -156,6 +158,13 @@ export default function StatesShowcase() {
           </Button>
           <Button
             size="sm"
+            variant={tab === "not-found" ? "primary" : "secondary"}
+            onClick={() => setTab("not-found")}
+          >
+            404 Not Found
+          </Button>
+          <Button
+            size="sm"
             variant={tab === "system-noise" ? "primary" : "secondary"}
             onClick={() => setTab("system-noise")}
           >
@@ -231,6 +240,8 @@ export default function StatesShowcase() {
               <AppErrorView onRetry={() => setRetryCount((c) => c + 1)} />
             </div>
           )}
+
+          {tab === "not-found" && <NotFound />}
 
           {tab === "system-noise" && (
             <div className="h-[540px] flex flex-col">

@@ -21,9 +21,9 @@ export default function NoticeBanner({ notice, onDismiss }: NoticeBannerProps) {
         <IconButton
           onClick={onDismiss}
           aria-label="Dismiss notice"
-          className="p-0.5 text-warning-text/80 hover:text-warning-text hover:bg-transparent"
+          className="min-h-6 min-w-6 p-1 text-warning-text/90 hover:text-warning-text hover:bg-transparent"
         >
-          <X className="h-3.5 w-3.5" />
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
         </IconButton>
       )}
     </div>

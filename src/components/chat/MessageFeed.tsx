@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { isOwnMessage } from "@/lib/chatUiHelpers";
 import { groupTransformedMessages } from "@/lib/messageGrouping";
 import { transformSystemMessages } from "@/lib/systemMessages";
@@ -9,6 +9,17 @@ import EmptyRoomState from "./EmptyRoomState";
 import MessageItem from "./MessageItem";
 import SystemMessage, { SystemSummaryPill } from "./SystemMessage";
 import { MessageFeedSkeleton } from "./WorkspaceSkeleton";
+
+const ANNOUNCE_MAX_LENGTH = 160;
+
+function formatAnnouncement(msg: ChatMessage): string {
+  const clean = msg.content.replace(/\s+/g, " ").trim();
+  const truncated =
+    clean.length > ANNOUNCE_MAX_LENGTH
+      ? `${clean.slice(0, ANNOUNCE_MAX_LENGTH)}…`
+      : clean;
+  return `${msg.sender}: ${truncated}`;
+}
 
 export interface MessageFeedProps {
   feedRef: RefObject<HTMLDivElement | null>;
@@ -41,6 +52,44 @@ export default function MessageFeed({
   onScroll,
   onLoadMore,
 }: MessageFeedProps) {
+  const [announcements, setAnnouncements] = useState<
+    Array<{ id: string; text: string }>
+  >([]);
+  const initializedRoomRef = useRef<string | null>(null);
+  const lastTailIdRef = useRef<string | undefined>(undefined);
+
+  // Reset announcement tracking on room change
+  useEffect(() => {
+    initializedRoomRef.current = null;
+    lastTailIdRef.current = undefined;
+    setAnnouncements([]);
+  }, [roomName]);
+
+  // Announce ONLY newly appended messages from other users (never initial load, prepends, or own messages)
+  useEffect(() => {
+    const tail = messages[messages.length - 1];
+    if (!tail) return;
+
+    if (initializedRoomRef.current !== roomName) {
+      initializedRoomRef.current = roomName;
+      lastTailIdRef.current = tail.id;
+      return;
+    }
+
+    if (tail.id !== lastTailIdRef.current) {
+      lastTailIdRef.current = tail.id;
+      if (
+        tail.type === "message" &&
+        !isOwnMessage(tail, currentUserId, socketId)
+      ) {
+        setAnnouncements((prev) => [
+          ...prev.slice(-4),
+          { id: tail.id, text: formatAnnouncement(tail) },
+        ]);
+      }
+    }
+  }, [messages, roomName, currentUserId, socketId]);
+
   const entries = useMemo(() => {
     const transformed = transformSystemMessages(messages, currentUsername);
     return groupTransformedMessages(transformed);
@@ -51,88 +100,103 @@ export default function MessageFeed({
   }
 
   return (
-    <div
-      ref={feedRef}
-      role="log"
-      aria-live="polite"
-      onScroll={onScroll}
-      className="flex-1 overflow-y-auto px-4 py-5"
-    >
-      {hasMoreHistory && (
-        <div className="flex justify-center pb-3">
-          <button
-            type="button"
-            disabled={loadingMoreHistory}
-            onClick={onLoadMore}
-            className="rounded-full border border-border bg-surface/80 px-3 py-1 text-xs text-text-secondary hover:border-border-strong hover:text-text disabled:opacity-50 transition duration-fast cursor-pointer"
-          >
-            {loadingMoreHistory
-              ? "Loading older messages…"
-              : "Load older messages"}
-          </button>
-        </div>
-      )}
+    <>
+      {/* Dedicated screen-reader live log for incoming messages from others */}
+      <div
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions"
+        aria-label="New messages"
+        className="sr-only"
+      >
+        {announcements.map((item) => (
+          <p key={item.id}>{item.text}</p>
+        ))}
+      </div>
 
-      {messages.length === 0 ? (
-        <EmptyRoomState roomName={roomName} isPrivate={isPrivate} />
-      ) : (
-        <div className="flex flex-col">
-          {entries.map((entry) => {
-            if (entry.kind === "date") {
-              return (
-                <div
-                  key={entry.key}
-                  role="separator"
-                  aria-label={entry.label}
-                  suppressHydrationWarning
-                  className="flex items-center gap-3 my-4 first:mt-0"
-                >
-                  <div className="h-px flex-1 bg-border" />
-                  <span
+      <div
+        ref={feedRef}
+        role="region"
+        aria-label="Messages"
+        onScroll={onScroll}
+        className="flex-1 overflow-y-auto px-4 py-5"
+      >
+        {hasMoreHistory && (
+          <div className="flex justify-center pb-3">
+            <button
+              type="button"
+              disabled={loadingMoreHistory}
+              onClick={onLoadMore}
+              className="min-h-8 rounded-full border border-border bg-surface/80 px-3 py-1 text-xs text-text-secondary hover:border-border-strong hover:text-text disabled:opacity-50 transition duration-fast cursor-pointer"
+            >
+              {loadingMoreHistory
+                ? "Loading older messages…"
+                : "Load older messages"}
+            </button>
+          </div>
+        )}
+
+        {messages.length === 0 ? (
+          <EmptyRoomState roomName={roomName} isPrivate={isPrivate} />
+        ) : (
+          <div className="flex flex-col">
+            {entries.map((entry) => {
+              if (entry.kind === "date") {
+                return (
+                  <div
+                    key={entry.key}
+                    role="separator"
+                    aria-label={entry.label}
                     suppressHydrationWarning
-                    className="rounded-full border border-border bg-surface px-3 py-0.5 text-2xs font-medium text-text-muted"
+                    className="flex items-center gap-3 my-4 first:mt-0"
                   >
-                    {entry.label}
-                  </span>
-                  <div className="h-px flex-1 bg-border" />
-                </div>
-              );
-            }
+                    <div className="h-px flex-1 bg-border" />
+                    <span
+                      suppressHydrationWarning
+                      className="rounded-full border border-border bg-surface px-3 py-0.5 text-2xs font-medium text-text-muted"
+                    >
+                      {entry.label}
+                    </span>
+                    <div className="h-px flex-1 bg-border" />
+                  </div>
+                );
+              }
 
-            if (entry.kind === "system-summary") {
-              return (
-                <SystemSummaryPill
-                  key={entry.id}
-                  label={entry.label}
-                  timestamp={entry.timestamp}
-                  items={entry.items}
-                />
-              );
-            }
+              if (entry.kind === "system-summary") {
+                return (
+                  <SystemSummaryPill
+                    key={entry.id}
+                    label={entry.label}
+                    timestamp={entry.timestamp}
+                    items={entry.items}
+                  />
+                );
+              }
 
-            if (entry.kind === "system") {
+              if (entry.kind === "system") {
+                return (
+                  <SystemMessage
+                    key={entry.message.id}
+                    message={entry.message}
+                  />
+                );
+              }
+
               return (
-                <SystemMessage
+                <MessageItem
                   key={entry.message.id}
                   message={entry.message}
+                  isMe={isOwnMessage(entry.message, currentUserId, socketId)}
+                  isFirstInGroup={entry.isFirstInGroup}
+                  isLastInGroup={entry.isLastInGroup}
                 />
               );
-            }
+            })}
+          </div>
+        )}
 
-            return (
-              <MessageItem
-                key={entry.message.id}
-                message={entry.message}
-                isMe={isOwnMessage(entry.message, currentUserId, socketId)}
-                isFirstInGroup={entry.isFirstInGroup}
-                isLastInGroup={entry.isLastInGroup}
-              />
-            );
-          })}
-        </div>
-      )}
-
-      <div ref={messagesEndRef} />
-    </div>
+        <div ref={messagesEndRef} />
+      </div>
+    </>
   );
 }

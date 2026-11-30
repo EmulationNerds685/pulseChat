@@ -1,10 +1,15 @@
 import type Redis from "ioredis";
 import type { OnlineUser, TypingUser, UserRecord } from "../types/chat";
+import {
+  PRESENCE_TTL_SECONDS,
+  TYPING_TTL_SECONDS,
+} from "../types/constants";
 
 export interface ChatPresenceStore {
   getUser(socketId: string): Promise<UserRecord | undefined>;
   setUser(user: UserRecord): Promise<void>;
   deleteUser(socketId: string): Promise<void>;
+  refreshUserPresence(socketId: string): Promise<void>;
   getUsersInRoom(roomId: string): Promise<OnlineUser[]>;
   getRoomUserCount(roomId: string): Promise<number>;
 
@@ -34,6 +39,10 @@ export class InMemoryPresenceStore implements ChatPresenceStore {
     this.users.delete(socketId);
   }
 
+  async refreshUserPresence(): Promise<void> {
+    // In-memory presence has no TTL to refresh.
+  }
+
   async getUsersInRoom(roomId: string): Promise<OnlineUser[]> {
     const list: OnlineUser[] = [];
     for (const u of this.users.values()) {
@@ -44,6 +53,7 @@ export class InMemoryPresenceStore implements ChatPresenceStore {
           username: u.username,
           avatarColor: u.avatarColor,
           avatarImage: u.avatarImage ?? null,
+          avatarMode: u.avatarMode ?? "PHOTO",
         });
       }
     }
@@ -109,8 +119,8 @@ export class RedisPresenceStore implements ChatPresenceStore {
 
   constructor(redis: Redis, options: RedisPresenceOptions = {}) {
     this.redis = redis;
-    this.presenceTtl = options.presenceTtlSeconds ?? 90;
-    this.typingTtl = options.typingTtlSeconds ?? 5;
+    this.presenceTtl = options.presenceTtlSeconds ?? PRESENCE_TTL_SECONDS;
+    this.typingTtl = options.typingTtlSeconds ?? TYPING_TTL_SECONDS;
     this.prefix = options.keyPrefix ?? "chat";
   }
 
@@ -170,6 +180,22 @@ export class RedisPresenceStore implements ChatPresenceStore {
     await pipeline.exec();
   }
 
+  async refreshUserPresence(socketId: string): Promise<void> {
+    const raw = await this.redis.get(this.socketKey(socketId));
+    if (!raw) return;
+    try {
+      const user = JSON.parse(raw) as UserRecord;
+      const pipeline = this.redis.pipeline();
+      pipeline.expire(this.socketKey(socketId), this.presenceTtl);
+      if (user.roomId) {
+        pipeline.expire(this.roomSocketsKey(user.roomId), this.presenceTtl * 2);
+      }
+      await pipeline.exec();
+    } catch {
+      // Ignore malformed presence record
+    }
+  }
+
   async getUsersInRoom(roomId: string): Promise<OnlineUser[]> {
     const socketIds = await this.redis.smembers(this.roomSocketsKey(roomId));
     if (socketIds.length === 0) return [];
@@ -195,6 +221,7 @@ export class RedisPresenceStore implements ChatPresenceStore {
             username: u.username,
             avatarColor: u.avatarColor,
             avatarImage: u.avatarImage ?? null,
+            avatarMode: u.avatarMode ?? "PHOTO",
           });
         } else {
           staleIds.push(socketIds[i]);

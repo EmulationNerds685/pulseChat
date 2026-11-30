@@ -1,6 +1,6 @@
 "use client";
 
-import { memo } from "react";
+import { memo, type KeyboardEvent } from "react";
 import { Hash, Lock } from "lucide-react";
 import { Badge } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -9,21 +9,30 @@ import type { RoomSummary } from "@/types/chat";
 interface RoomListItemProps {
   room: RoomSummary;
   isActive: boolean;
+  tabIndex: number;
+  buttonRef?: (el: HTMLButtonElement | null) => void;
+  onKeyDown?: (e: KeyboardEvent<HTMLButtonElement>) => void;
   onSelectRoom: (roomId: string) => void;
 }
 
 function RoomListItemComponent({
   room,
   isActive,
+  tabIndex,
+  buttonRef,
+  onKeyDown,
   onSelectRoom,
 }: RoomListItemProps) {
   return (
     <button
+      ref={buttonRef}
       type="button"
+      tabIndex={tabIndex}
       aria-current={isActive ? "page" : undefined}
+      onKeyDown={onKeyDown}
       onClick={() => onSelectRoom(room.id)}
       className={cn(
-        "w-full flex items-center justify-between gap-2 rounded-control px-2.5 py-2 text-sm transition duration-fast cursor-pointer",
+        "w-full min-h-10 flex items-center justify-between gap-2 rounded-control px-2.5 py-2 text-sm transition duration-fast cursor-pointer",
         isActive
           ? "bg-accent-soft text-text font-medium"
           : "text-text-secondary hover:bg-surface-raised/70 hover:text-text"
@@ -56,6 +65,7 @@ function RoomListItemComponent({
           className="shrink-0 font-mono text-2xs tabular-nums"
         >
           {room.userCount}
+          <span className="sr-only"> online</span>
         </Badge>
       )}
     </button>

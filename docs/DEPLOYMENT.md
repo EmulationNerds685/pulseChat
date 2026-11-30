@@ -1,104 +1,116 @@
-# Deployment Guide — PulseChat
+# Deployment & Operations Guide — PulseChat (Render)
 
-PulseChat runs a custom Node.js HTTP + Socket.IO server (`dist/server/index.js`) with persistent WebSocket connections. Deploy it on a stateful container platform such as **Fly.io** or **Railway** (not serverless functions).
+PulseChat runs a custom Node.js HTTP + Socket.IO server (`dist/server/index.js --prod`) with persistent WebSocket connections. It is built via [Dockerfile](../Dockerfile) and deployed on **Render** as a Docker Web Service (stateful container hosting rather than serverless functions).
 
----
-
-## Required Environment Variables
-
-Configure these secrets in your hosting provider before deploying:
-
-| Variable | Description |
-| --- | --- |
-| `NODE_ENV` | `production` |
-| `HOSTNAME` | `0.0.0.0` (default in Docker) |
-| `PORT` | `3000` (or platform-assigned port) |
-| `ALLOWED_ORIGINS` | Comma-separated public origin(s), e.g. `https://chat.example.com` (**required**; fails closed if unset in production) |
-| `DATABASE_URL` | Neon PostgreSQL **pooled** connection string |
-| `DIRECT_URL` | Neon PostgreSQL **direct** (unpooled) connection string (for Prisma migrations) |
-| `REDIS_URL` | Redis connection string (`redis://...` or `rediss://...` for Upstash / Fly Redis). Required when running **>1 instance** for Socket.IO pub/sub, shared presence/typing, and shared rate limits. |
-| `AUTH_SECRET` | Random secret (`npx auth secret`) |
-| `AUTH_TRUST_HOST` | `true` (recommended behind Fly.io / Railway reverse proxies) |
-| `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET` | GitHub OAuth App credentials (callback: `https://<your-domain>/api/auth/callback/github`) |
-| `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` | Google OAuth credentials (callback: `https://<your-domain>/api/auth/callback/google`) |
+> **Note on dashboard settings:** Settings configured only in the Render, Neon, Upstash, GitHub, or Google dashboards are marked as manual settings and are not verifiable from this repository.
 
 ---
 
-## Health & Readiness Probes
+## 1. Production Environment Variables
 
-- **Liveness:** `GET /healthz` → `200 {"status":"ok"}` (`503` while shutting down).
-- **Readiness:** `GET /readyz` → verifies PostgreSQL (`SELECT 1`) and Redis (`PING`) when configured; returns `200 {"status":"ready","checks":{"db":"ok","redis":"ok"}}` or `503` if any configured dependency is unreachable.
+Configure these environment variables in your Render service (**Environment** tab) before deploying:
+
+| Variable | Required | Value / Placeholder | Notes |
+| --- | --- | --- | --- |
+| `NODE_ENV` | Yes | `production` | Set in `Dockerfile`; disables `/dev/*` routes (404) and dev CSP `'unsafe-eval'`. |
+| `HOSTNAME` | Yes | `0.0.0.0` | Set in `Dockerfile`; binds all interfaces inside container. |
+| `PORT` | Auto | `3000` (or Render-injected `PORT`) | `src/server/index.ts` reads `process.env.PORT`. |
+| `NEXT_PUBLIC_APP_URL` | Recommended | `https://<your-service>.onrender.com` | Used as Next.js `metadataBase` for Open Graph / Twitter cards. |
+| `ALLOWED_ORIGINS` | **Yes** | `https://<your-service>.onrender.com` | Comma-separated Socket.IO CORS allowlist. **Fails closed in production if unset.** |
+| `DATABASE_URL` | **Yes** | `postgresql://user:pass@ep-pooler.../neondb?sslmode=require` | Neon **pooled** URL for runtime queries (`@prisma/adapter-pg`). |
+| `DIRECT_URL` | **Yes** (migrations) | `postgresql://user:pass@ep-direct.../neondb?sslmode=require` | Neon **direct** (unpooled) URL used by `prisma migrate deploy` via `prisma.config.ts`. |
+| `AUTH_SECRET` | **Yes** | `<32+ byte random string>` | Generate with `npx auth secret`. |
+| `AUTH_TRUST_HOST` | **Yes** | `true` | Required behind Render's reverse proxy so Auth.js trusts `X-Forwarded-*` headers. |
+| `AUTH_URL` | Recommended | `https://<your-service>.onrender.com` | Canonical origin for Auth.js callbacks. |
+| `AUTH_GITHUB_ID` | **Yes** | `<github-oauth-client-id>` | GitHub OAuth App client ID. |
+| `AUTH_GITHUB_SECRET` | **Yes** | `<github-oauth-client-secret>` | GitHub OAuth App client secret. |
+| `AUTH_GOOGLE_ID` | **Yes** | `<google-oauth-client-id>` | Google OAuth 2.0 Web Client ID. |
+| `AUTH_GOOGLE_SECRET` | **Yes** | `<google-oauth-client-secret>` | Google OAuth 2.0 Web Client secret. |
+| `REDIS_URL` | Optional | `rediss://default:<pass>@<host>:<port>` | Required only when scaling to **2+ instances** (enables `@socket.io/redis-adapter`, shared presence, typing, and rate limits). Leave unset on a single instance to use in-memory stores. |
 
 ---
 
-## Sticky Sessions & WebSocket Transport Notes (Multi-Instance Scaling)
+## 2. OAuth Redirect URIs (Manual Dashboard Settings)
 
-When scaling to **2+ instances** with `REDIS_URL` configured:
+Configure both local and production URIs in your GitHub and Google dashboards:
 
-1. **Cross-instance broadcasts:** `@socket.io/redis-adapter` syncs room events across all nodes via Redis Pub/Sub. Presence, typing indicators (TTL-backed), and rate limits are also shared in Redis.
-2. **Sticky sessions vs. WebSocket-only transport:**
-   - By default, Socket.IO starts with HTTP long-polling and upgrades to WebSocket. Because HTTP long-polling sends multiple HTTP requests for one logical session, **multiple instances require sticky sessions** (session affinity) at the load balancer—otherwise polling requests hit different instances and fail with `400 Session ID unknown`.
-   - **Option A (Recommended on Fly.io / ALB / Nginx):** Enable sticky sessions (cookie-based affinity) on your load balancer.
-   - **Option B (No sticky sessions needed):** Force WebSocket-only transport in `src/lib/socket.ts` (`transports: ["websocket"]`). Since a WebSocket is a single persistent TCP connection, it stays pinned to one instance without cookie affinity (trade-off: corporate proxies that block WebSockets cannot fall back to HTTP polling).
+### GitHub OAuth Apps (GitHub allows 1 callback URL per OAuth App — use separate Dev & Prod apps)
+- **Local Dev:** `http://localhost:3000/api/auth/callback/github`
+- **Production:** `https://<your-service>.onrender.com/api/auth/callback/github`
+
+### Google Cloud Console (OAuth 2.0 Web Client — supports multiple URIs)
+- **Authorized JavaScript origins:**
+  - `http://localhost:3000`
+  - `https://<your-service>.onrender.com`
+- **Authorized redirect URIs:**
+  - `http://localhost:3000/api/auth/callback/google`
+  - `https://<your-service>.onrender.com/api/auth/callback/google`
 
 ---
 
-## Deploying to Fly.io
+## 3. Step-by-Step Render Deployment
 
-1. Install `flyctl` and initialize the app:
-   ```bash
-   fly launch --no-deploy
-   ```
-2. Set secrets:
-   ```bash
-   fly secrets set \
-     ALLOWED_ORIGINS="https://your-app.fly.dev" \
-     DATABASE_URL="..." \
-     DIRECT_URL="..." \
-     REDIS_URL="..." \
-     AUTH_SECRET="..." \
-     AUTH_TRUST_HOST="true" \
-     AUTH_GITHUB_ID="..." \
-     AUTH_GITHUB_SECRET="..." \
-     AUTH_GOOGLE_ID="..." \
-     AUTH_GOOGLE_SECRET="..."
-   ```
-3. Configure `fly.toml`:
-   ```toml
-   app = "pulsechat"
-   primary_region = "iad"
-
-   [build]
-     dockerfile = "Dockerfile"
-
-   [http_service]
-     internal_port = 3000
-     force_https = true
-     auto_stop_machines = "off"
-     auto_start_machines = true
-     min_machines_running = 1
-
-     [[http_service.checks]]
-       grace_period = "15s"
-       interval = "30s"
-       method = "GET"
-       path = "/readyz"
-       timeout = "5s"
-   ```
-4. Apply database migrations against Neon before (or during) deploy:
+1. **Create Web Service:** In Render, create a new **Web Service** connected to your GitHub repository.
+2. **Runtime:** Select **Docker** (Render detects `Dockerfile` in the repo root).
+3. **Environment Variables:** Add all required variables from Section 1 in Render's **Environment** tab.
+4. **Health Check Path (manual Render setting):** Set to `/readyz` (or `/healthz` for liveness-only).
+5. **Apply Database Migrations & Seed (BEFORE first deploy or any schema deploy):**
    ```bash
    npx prisma migrate deploy
    npx prisma db seed
-   fly deploy
    ```
-5. To scale horizontally (`fly scale count 2`), make sure `REDIS_URL` is set and either enable sticky sessions or configure WebSocket-only transport.
+   *(Run locally with `.env` pointing to Neon `DIRECT_URL`, or configure `npx prisma migrate deploy` as Render's Pre-Deploy Command on paid plans.)*
+6. **Deploy:** Trigger deploy (or push to `main` if auto-deploy is enabled).
 
 ---
 
-## Deploying to Railway
+## 4. Database Migration & Rollback Procedure
 
-1. Create a new Railway project from this GitHub repository (Railway automatically detects `Dockerfile`).
-2. Add a managed **Redis** plugin in Railway (or connect Upstash Redis) and wire `REDIS_URL`.
-3. Add all required environment variables from the table above in Railway's **Variables** tab.
-4. Set the **Healthcheck Path** in Railway service settings to `/readyz`.
-5. Run `npx prisma migrate deploy` (via Railway CLI or a pre-deploy command) and deploy.
+### Safe Additive Deploy Order
+1. Author an **additive, backward-compatible** migration (new nullable column, new column with `DEFAULT`, or new table/enum).
+2. Run `npx prisma migrate deploy` against Neon **before** deploying the new container image.
+   - *Why:* If Render deploys new code whose Prisma client selects a new column (e.g., `User.avatarMode`) before the migration runs, queries fail with `column does not exist` and Auth.js redirects sign-ins to `/auth/error?error=Configuration`.
+3. Deploy the new container image on Render.
+
+### Rollback Notes
+- **App rollback:** Use Render's **Rollback** to redeploy the previous working image. Because migrations are additive, the older app continues working against the migrated database.
+- **Schema rollback:** Prisma does not auto-generate down migrations. If a migration must be reverted, restore from a Neon point-in-time branch/snapshot or apply a manual forward compensating migration, then mark status with `npx prisma migrate resolve` if needed.
+
+---
+
+## 5. Health Checks, Logs & Free-Tier Sleep Behavior
+
+- **`GET /healthz`** — Liveness probe. Returns `200 {"status":"ok"}` (`503 {"status":"shutting_down"}` during `SIGTERM`/`SIGINT` graceful shutdown). Also wired into `Dockerfile` `HEALTHCHECK`.
+- **`GET /readyz`** — Readiness probe. Checks PostgreSQL (`SELECT 1`) and Redis (`PING`, if `REDIS_URL` is set) with a `3000ms` timeout per dependency. Returns `200 {"ok":true,"status":"ready","checks":{"db":"ok","redis":"ok"|"skipped"}}` or `503` if any configured dependency fails.
+- **Logs:** View stdout/stderr in Render's **Logs** tab. The server logs backend mode on startup (`PrismaChatStateStore`, `Redis` vs. in-memory fallback), Redis client errors, Socket.IO handler errors, and graceful shutdown progress.
+- **Render Free-Tier Sleep Behavior (manual platform behavior):**
+  - Free-tier Render web services spin down after inactivity (~15 minutes) and cold-start on the next HTTP request (~30–60s).
+  - When a service sleeps, all active WebSocket connections drop, and in-memory state (if `REDIS_URL` is unset) is cleared. Connected clients show `ConnectionBanner` (`Reconnecting to server…`) and automatically reconnect + rejoin their room (`rejoinOnReconnect`) once the container wakes up.
+
+---
+
+## 6. Multi-Instance Scaling Notes (When `REDIS_URL` Is Set)
+
+If scaling beyond 1 instance:
+- Set `REDIS_URL` to enable `@socket.io/redis-adapter`, `RedisPresenceStore`, and `RedisChatRateLimiter`.
+- Socket.IO defaults to HTTP long-polling upgraded to WebSocket (`src/lib/socket.ts`), which requires **sticky sessions** on the load balancer across multiple instances; alternatively, force `transports: ["websocket"]` in `src/lib/socket.ts` if sticky sessions are unavailable (trade-off: no HTTP polling fallback behind restrictive proxies).
+
+---
+
+## 7. Rotating Secrets
+
+- **`AUTH_SECRET`:** Generate a new secret (`npx auth secret`), update `AUTH_SECRET` in Render, and redeploy. Existing cookies signed with the old secret become invalid and users will be prompted to sign in again.
+- **GitHub / Google OAuth secrets:** Generate a new client secret in GitHub / Google Cloud Console, update `AUTH_GITHUB_SECRET` or `AUTH_GOOGLE_SECRET` in Render, redeploy, verify sign-in, and revoke the old secret in the provider dashboard.
+
+---
+
+## 8. Post-Deploy Smoke Test Checklist
+
+- [ ] `GET https://<your-service>.onrender.com/healthz` returns `200 {"status":"ok"}`.
+- [ ] `GET https://<your-service>.onrender.com/readyz` returns `200` with `"db":"ok"`.
+- [ ] `GET https://<your-service>.onrender.com/dev/ui` returns `404` (confirms `NODE_ENV=production`).
+- [ ] Sign in with GitHub and Google succeeds and lands in `#general` (or last visited room).
+- [ ] Sending a message appears immediately in a second signed-in browser tab and persists after page reload.
+- [ ] Creating, editing, and deleting a private room works for the room owner.
+- [ ] Updating profile display name and `avatarMode` persists after reload.
+- [ ] Signing in with a second OAuth provider using the same email redirects to `/auth/error?error=OAuthAccountNotLinked` with a clear message.

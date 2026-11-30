@@ -99,9 +99,9 @@ export default function RoomHeader({
                 aria-hidden="true"
               />
             )}
-            <h2 className="font-semibold font-mono text-sm sm:text-base text-text truncate">
+            <h1 className="font-semibold font-mono text-sm sm:text-base text-text truncate">
               {activeRoom?.name || currentRoomId}
-            </h2>
+            </h1>
           </div>
           {activeRoom?.description && (
             <p className="text-xs text-text-muted truncate">

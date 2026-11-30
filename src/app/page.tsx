@@ -56,6 +56,22 @@ export default function HomePage() {
   const initializedRoomRef = useRef(false);
 
   useEffect(() => {
+    if (status === "unauthenticated") {
+      document.title = "Sign in · PulseChat";
+      return;
+    }
+    if (status === "authenticated") {
+      const room = rooms.find((r) => r.id === currentRoomId);
+      const label = room
+        ? room.isPrivate
+          ? room.name
+          : `#${room.name}`
+        : `#${currentRoomId}`;
+      document.title = `${label} · PulseChat`;
+    }
+  }, [status, currentRoomId, rooms]);
+
+  useEffect(() => {
     if (status === "authenticated" && !initializedRoomRef.current) {
       initializedRoomRef.current = true;
       const startRoom = session?.user?.lastRoomId || "general";

@@ -35,6 +35,7 @@ export default function UserFooter({
           avatarMode={avatarMode}
           size="md"
           status={connected ? "online" : "reconnecting"}
+          decorative
         />
         <div className="min-w-0">
           <p className="text-sm font-medium text-text truncate">{username}</p>

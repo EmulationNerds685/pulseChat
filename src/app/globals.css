@@ -104,6 +104,33 @@ body {
   outline-offset: 2px;
 }
 
+/* Windows High Contrast / forced-colors support */
+@media (forced-colors: active) {
+  :is(button, a, input, textarea, select, [tabindex]):focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+
+  [aria-current="page"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  [role="dialog"],
+  [role="menu"],
+  [role="toolbar"],
+  [role="switch"],
+  [role="radio"] {
+    border: 1px solid CanvasText;
+  }
+
+  [role="switch"][aria-checked="true"],
+  [role="radio"][aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
 /* Respect user reduced-motion preference */
 @media (prefers-reduced-motion: reduce) {
 

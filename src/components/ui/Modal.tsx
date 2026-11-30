@@ -112,8 +112,8 @@ export function Modal({
               </p>
             )}
           </div>
-          <IconButton aria-label="Close dialog" onClick={onClose}>
-            <X className="h-4 w-4" />
+          <IconButton aria-label="Close dialog" onClick={onClose} className="min-h-6 min-w-6">
+            <X className="h-4 w-4" aria-hidden="true" />
           </IconButton>
         </div>
         {children}

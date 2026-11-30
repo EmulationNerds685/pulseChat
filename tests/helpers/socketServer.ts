@@ -81,6 +81,7 @@ export async function startTestChatServer(
         id: user?.id ?? `user-${userCounter}`,
         username: user?.username ?? `User${userCounter}`,
         avatarColor: user?.avatarColor ?? "#6366f1",
+        avatarMode: user?.avatarMode,
         email: user?.email ?? null,
         image: user?.image ?? null,
         lastRoomId: user?.lastRoomId ?? null,

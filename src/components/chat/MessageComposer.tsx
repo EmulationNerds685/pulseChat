@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { IconButton } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -32,6 +32,7 @@ export default function MessageComposer({
   const [draft, setDraft] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isComposingRef = useRef(false);
+  const shortcutHintId = useId();
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
@@ -98,6 +99,7 @@ export default function MessageComposer({
           aria-label={
             connected ? `Message ${roomLabel}` : "Reconnecting to server"
           }
+          aria-describedby={shortcutHintId}
           placeholder={
             connected
               ? `Message ${roomLabel}… (Enter to send)`
@@ -108,6 +110,9 @@ export default function MessageComposer({
             !connected && "cursor-not-allowed opacity-70"
           )}
         />
+        <span id={shortcutHintId} className="sr-only">
+          Press Enter to send, Shift+Enter for a new line.
+        </span>
 
         <div className="flex items-center gap-2 shrink-0">
           {showCounter && (

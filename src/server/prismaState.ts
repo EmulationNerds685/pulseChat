@@ -347,6 +347,10 @@ export class PrismaChatStateStore implements ChatStateStore {
     return this.presence.deleteUser(socketId);
   }
 
+  refreshUserPresence(socketId: string): Promise<void> {
+    return this.presence.refreshUserPresence(socketId);
+  }
+
   setTyping(
     roomId: string,
     socketId: string,

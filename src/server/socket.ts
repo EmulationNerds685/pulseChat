@@ -10,6 +10,7 @@ import type {
   SocketData,
   UserRecord,
 } from "../types/chat";
+import { PRESENCE_HEARTBEAT_INTERVAL_MS } from "../types/constants";
 import {
   createRoomSchema,
   deleteRoomSchema,
@@ -35,6 +36,7 @@ import {
 
 export interface AttachChatSocketServerOptions {
   roomCountsThrottleMs?: number;
+  presenceHeartbeatIntervalMs?: number;
   store?: ChatStateStore;
   rateLimiter?: ChatRateLimiter;
   rateLimits?: Partial<RateLimitConfigMap>;
@@ -67,6 +69,8 @@ export function attachChatSocketServer(
   options: AttachChatSocketServerOptions = {}
 ): { io: ChatSocketServer; store: ChatStateStore } {
   const roomCountsThrottleMs = options.roomCountsThrottleMs ?? 1000;
+  const presenceHeartbeatIntervalMs =
+    options.presenceHeartbeatIntervalMs ?? PRESENCE_HEARTBEAT_INTERVAL_MS;
   const store: ChatStateStore = options.store ?? new InMemoryChatStateStore();
   const rateLimiter: ChatRateLimiter =
     options.rateLimiter ?? new InMemoryChatRateLimiter(options.rateLimits);
@@ -195,15 +199,29 @@ export function attachChatSocketServer(
     }
   }
 
+  const activeHeartbeats = new Set<ReturnType<typeof setInterval>>();
+
   httpServer.once("close", () => {
     if (countsTimer) {
       clearTimeout(countsTimer);
       countsTimer = null;
     }
+    for (const timer of activeHeartbeats) {
+      clearInterval(timer);
+    }
+    activeHeartbeats.clear();
   });
 
   io.on("connection", (socket) => {
     const authUser = socket.data.user;
+
+    const heartbeatTimer = setInterval(() => {
+      void store.refreshUserPresence(socket.id).catch((err) => {
+        console.error("> Failed to refresh presence TTL:", err);
+      });
+    }, presenceHeartbeatIntervalMs);
+    heartbeatTimer.unref();
+    activeHeartbeats.add(heartbeatTimer);
 
     void store
       .getRoomsForUser(authUser.id)
@@ -583,6 +601,8 @@ export function attachChatSocketServer(
     });
 
     socket.on("disconnect", async () => {
+      clearInterval(heartbeatTimer);
+      activeHeartbeats.delete(heartbeatTimer);
       try {
         const user = await store.getUser(socket.id);
         if (!user) return;

@@ -66,7 +66,7 @@ function CodeBlockCard({
           type="button"
           onClick={handleCopyCode}
           aria-label={copied ? "Code copied" : "Copy code"}
-          className="inline-flex items-center gap-1 rounded-control px-1.5 py-0.5 text-2xs font-medium text-text-secondary hover:bg-surface hover:text-text transition duration-fast cursor-pointer"
+          className="min-h-6 min-w-6 inline-flex items-center gap-1 rounded-control px-2 py-0.5 text-2xs font-medium text-text-secondary hover:bg-surface hover:text-text transition duration-fast cursor-pointer"
         >
           {copied ? (
             <>
@@ -212,9 +212,22 @@ function MessageItemComponent({
     setTouchActive((prev) => !prev);
   };
 
+  const handleRowKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      setTouchActive(false);
+      if (
+        document.activeElement instanceof HTMLElement &&
+        e.currentTarget.contains(document.activeElement)
+      ) {
+        document.activeElement.blur();
+      }
+    }
+  };
+
   return (
     <div
       onClick={handleRowClick}
+      onKeyDown={handleRowKeyDown}
       className={cn(
         "group/msg relative flex items-end gap-2.5",
         isMe ? "flex-row-reverse" : "flex-row",
@@ -231,6 +244,7 @@ function MessageItemComponent({
               image={message.avatarImage}
               avatarMode={message.avatarMode}
               size="md"
+              decorative
             />
           )}
         </div>

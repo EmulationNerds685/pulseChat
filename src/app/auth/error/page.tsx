@@ -1,4 +1,9 @@
+import type { Metadata } from "next";
 import AuthErrorView from "@/components/AuthErrorView";
+
+export const metadata: Metadata = {
+  title: "Authentication Error",
+};
 
 export default async function AuthErrorPage({
   searchParams,

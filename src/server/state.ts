@@ -54,6 +54,7 @@ export interface ChatStateStore {
   getUser(socketId: string): Promise<UserRecord | undefined>;
   setUser(user: UserRecord): Promise<void>;
   deleteUser(socketId: string): Promise<void>;
+  refreshUserPresence(socketId: string): Promise<void>;
   getUsersInRoom(roomId: string): Promise<OnlineUser[]>;
 
   setTyping(
@@ -297,6 +298,10 @@ export class InMemoryChatStateStore implements ChatStateStore {
 
   deleteUser(socketId: string): Promise<void> {
     return this.presence.deleteUser(socketId);
+  }
+
+  refreshUserPresence(socketId: string): Promise<void> {
+    return this.presence.refreshUserPresence(socketId);
   }
 
   setTyping(

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, Image as ImageIcon, Palette } from "lucide-react";
 import { Avatar, Button, Input, Modal } from "@/components/ui";
 import { cn } from "@/lib/cn";
@@ -49,6 +49,8 @@ export default function ProfileModal({
   );
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const swatchRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const modeRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     if (open) {
@@ -62,6 +64,47 @@ export default function ProfileModal({
 
   const effectiveMode: AvatarMode = hasPhoto ? mode : "COLOR";
   const colorPickerEnabled = effectiveMode === "COLOR";
+
+  const handleModeKeyDown = (
+    index: number,
+    e: KeyboardEvent<HTMLButtonElement>
+  ) => {
+    if (
+      e.key === "ArrowRight" ||
+      e.key === "ArrowDown" ||
+      e.key === "ArrowLeft" ||
+      e.key === "ArrowUp"
+    ) {
+      e.preventDefault();
+      const nextIdx = index === 0 ? 1 : 0;
+      const nextMode: AvatarMode = nextIdx === 0 ? "PHOTO" : "COLOR";
+      setMode(nextMode);
+      modeRefs.current[nextIdx]?.focus();
+    }
+  };
+
+  const handleSwatchKeyDown = (
+    index: number,
+    e: KeyboardEvent<HTMLButtonElement>
+  ) => {
+    if (!colorPickerEnabled) return;
+    const count = AVATAR_SWATCHES.length;
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+      nextIdx = (index + 1) % count;
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+      nextIdx = (index - 1 + count) % count;
+    } else if (e.key === "Home") {
+      nextIdx = 0;
+    } else if (e.key === "End") {
+      nextIdx = count - 1;
+    }
+    if (nextIdx !== null) {
+      e.preventDefault();
+      setColor(AVATAR_SWATCHES[nextIdx].hex);
+      swatchRefs.current[nextIdx]?.focus();
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,8 +163,11 @@ export default function ProfileModal({
         <Input
           label="Display name"
           type="text"
+          required
+          autoComplete="name"
           maxLength={MAX_USERNAME_LENGTH}
           value={name}
+          error={error}
           onChange={(e) => {
             setName(e.target.value);
             if (error) setError(null);
@@ -145,9 +191,14 @@ export default function ProfileModal({
               className="grid grid-cols-2 gap-1 rounded-control border border-border bg-canvas p-1"
             >
               <button
+                ref={(el) => {
+                  modeRefs.current[0] = el;
+                }}
                 type="button"
                 role="radio"
+                tabIndex={effectiveMode === "PHOTO" ? 0 : -1}
                 aria-checked={effectiveMode === "PHOTO"}
+                onKeyDown={(e) => handleModeKeyDown(0, e)}
                 onClick={() => setMode("PHOTO")}
                 className={cn(
                   "flex items-center justify-center gap-1.5 rounded-control px-3 py-2 text-xs font-medium transition duration-fast cursor-pointer",
@@ -160,9 +211,14 @@ export default function ProfileModal({
                 <span>OAuth photo</span>
               </button>
               <button
+                ref={(el) => {
+                  modeRefs.current[1] = el;
+                }}
                 type="button"
                 role="radio"
+                tabIndex={effectiveMode === "COLOR" ? 0 : -1}
                 aria-checked={effectiveMode === "COLOR"}
+                onKeyDown={(e) => handleModeKeyDown(1, e)}
                 onClick={() => setMode("COLOR")}
                 className={cn(
                   "flex items-center justify-center gap-1.5 rounded-control px-3 py-2 text-xs font-medium transition duration-fast cursor-pointer",
@@ -194,16 +250,23 @@ export default function ProfileModal({
               !colorPickerEnabled && "opacity-45"
             )}
           >
-            {AVATAR_SWATCHES.map((swatch) => {
+            {AVATAR_SWATCHES.map((swatch, index) => {
               const selected = color.toLowerCase() === swatch.hex;
               return (
                 <button
+                  ref={(el) => {
+                    swatchRefs.current[index] = el;
+                  }}
                   key={swatch.hex}
                   type="button"
                   role="radio"
+                  tabIndex={
+                    colorPickerEnabled && (selected || index === 0) ? 0 : -1
+                  }
                   aria-checked={selected}
                   aria-label={swatch.label}
                   disabled={!colorPickerEnabled}
+                  onKeyDown={(e) => handleSwatchKeyDown(index, e)}
                   onClick={() => setColor(swatch.hex)}
                   className={cn(
                     "flex h-8 w-8 items-center justify-center rounded-full transition-transform duration-fast",
