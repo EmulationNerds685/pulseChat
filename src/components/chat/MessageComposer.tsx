@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, CornerUpLeft, ImagePlus, Info, Send, X } from "lucide-react";
+import { AlertCircle, CornerUpLeft, ImagePlus, Info, RotateCcw, Send, X } from "lucide-react";
 import { Avatar, IconButton } from "@/components/ui";
 import type { DraftAttachment } from "@/hooks/useImageUploads";
 import { cn } from "@/lib/cn";
@@ -24,6 +24,7 @@ export interface MessageComposerProps {
   hasUploading?: boolean;
   uploadAnnouncement?: string;
   onAddFiles?: (files: FileList | File[]) => void;
+  onRetryConfirm?: (localId: string) => void;
   onRemoveDraft?: (localId: string) => void;
   onClearDrafts?: () => void;
   onCancelReply?: () => void;
@@ -74,6 +75,7 @@ export default function MessageComposer({
   hasUploading = false,
   uploadAnnouncement = "",
   onAddFiles,
+  onRetryConfirm,
   onRemoveDraft,
   onClearDrafts,
   onCancelReply,
@@ -384,10 +386,12 @@ export default function MessageComposer({
               <div
                 key={att.localId}
                 className={cn(
-                  "relative flex items-center gap-2 rounded-control border p-1.5 pr-7 text-xs max-w-[220px]",
+                  "relative flex items-center gap-2 rounded-control border p-1.5 pr-7 text-xs max-w-[240px]",
                   att.status === "error"
                     ? "border-danger/50 bg-danger-soft/40 text-danger-text"
-                    : "border-border bg-surface text-text"
+                    : att.status === "verify-retry"
+                      ? "border-warning/50 bg-warning-soft/40 text-warning-text"
+                      : "border-border bg-surface text-text"
                 )}
               >
                 {att.previewUrl && (
@@ -411,6 +415,32 @@ export default function MessageComposer({
                       <span className="font-mono text-2xs text-text-muted">
                         Uploading {att.progress}%
                       </span>
+                    </div>
+                  )}
+                  {att.status === "verifying" && (
+                    <span className="font-mono text-2xs text-text-muted">
+                      Uploaded, verifying…
+                    </span>
+                  )}
+                  {att.status === "verify-retry" && (
+                    <div className="mt-0.5 space-y-1">
+                      <p
+                        role="alert"
+                        className="text-2xs text-warning-text leading-tight"
+                      >
+                        Uploaded, verifying failed. {att.error || "Please retry."}
+                      </p>
+                      {onRetryConfirm && (
+                        <button
+                          type="button"
+                          onClick={() => onRetryConfirm(att.localId)}
+                          aria-label={`Retry verification for ${att.fileName}`}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs font-medium text-text bg-surface hover:bg-surface-raised border border-border cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                          <span>Retry</span>
+                        </button>
+                      )}
                     </div>
                   )}
                   {att.status === "ready" && (

@@ -10,10 +10,12 @@ A real-time, multi-room web chat application built with **Next.js 15 (App Router
 
 - **Authentication:** GitHub and Google OAuth sign-in via Auth.js v5 with PostgreSQL database sessions (`allowDangerousEmailAccountLinking` disabled; clear `/auth/error` handling).
 - **Rooms & Access Control:** Default seeded rooms (`#general`, `#tech`, `#design`, `#random`), custom public & private room creation, owner-only room edit and type-to-confirm deletion, and room filtering when more than 8 rooms exist.
-- **Real-Time Messaging & History:** Socket.IO room messaging persisted in PostgreSQL, latest 50 messages on join, cursor-based upward infinite scroll (`load_more_history`) with scroll-position restoration, and `"Jump to latest"` pill when scrolled up.
-- **Message Presentation:** 5-minute same-day message grouping, locale-aware date separators (`Today`, `Yesterday`, weekday, month+day), `text-3xl` borderless emoji-only rendering (1–3 emojis), safe fenced code blocks with Copy button & inline code (no `dangerouslySetInnerHTML`), `>1200`-char collapse toggle, hover/focus/touch Copy toolbar, and client-side system-message noise collapsing.
-- **Presence & Status:** Live per-room online users list, throttled public `room_counts` broadcasts, `socket.id`-keyed typing indicators, and a slim `ConnectionBanner` (`Reconnecting…` → brief `"Back online"`).
-- **Profile Customization:** Modal to update display name, switch between OAuth photo and 8-color initials (`User.avatarMode`), and persist across reloads.
+- **Real-Time Messaging & History:** Socket.IO room messaging persisted in PostgreSQL, latest 50 messages on join, cursor-based upward infinite scroll (`load_more_history`), `"Jump to latest"` pill, and optimistic delivery status (`Sending…` / `Failed` + `Retry`) with idempotent `clientId`.
+- **Unread Counts, `@mentions` & Read Receipts:** Per-room unread & `@mention` count badges (`99+` cap), `"Unread"` divider, `"Mark all as read"`, hidden-tab `(N)` document title prefix, `@mention` autocomplete & chips, reciprocal `"Seen by"` read receipts, and opt-in browser mention notifications.
+- **Edit, Delete, Reactions & Replies:** Author-only inline message editing (`(edited)` tooltip), soft delete with confirmation dialog & room-owner moderation (`"This message was deleted"` tombstone), 8-emoji reactions with optimistic toggle & rollback, and quote-replies with click-to-jump highlight.
+- **Safe Markdown & Image Uploads:** Sanitized GFM markdown (`react-markdown` + `remark-gfm` + `remark-breaks` + `rehype-sanitize`; bold, italic, strikethrough, inline/fenced code blocks with Copy, blockquotes, lists, autolinked safe URLs with hostname tooltip; raw HTML/images/tables/iframes disabled) plus collapsible composer formatting hint; optional Cloudflare R2 direct presigned image uploads (PNG/JPEG/WebP/GIF, 5 MB/file, 50 MB/day quota, magic-byte & dimension validation, drag-and-drop, clipboard paste, aspect-ratio grid, keyboard-navigable lightbox, and orphan cleanup).
+- **Presence & Status:** Live per-room online users list (with `avatarMode` and server-side Redis presence heartbeat), throttled public `room_counts` broadcasts, `socket.id`-keyed typing indicators, and a slim `ConnectionBanner`.
+- **Profile Customization:** Modal to update display name, OAuth photo vs. 8-color initials (`User.avatarMode`), `Send read receipts` toggle, and mention notification preference.
 - **Security & Scaling:** Shared Zod payload validation, per-socket rate limiting, `ALLOWED_ORIGINS` CORS enforcement (fails closed in production), CSP & HTTP security headers, optional Redis adapter/presence/rate-limiting, `/healthz` & `/readyz` probes, and graceful shutdown.
 - **Accessibility:** WCAG 2.2 AA pass with skip link, roving-tabindex navigation, modal/drawer focus traps, reduced-motion & forced-colors support, and automated `axe-core` + token contrast tests.
 
@@ -21,10 +23,10 @@ A real-time, multi-room web chat application built with **Next.js 15 (App Router
 
 ## Tech Stack
 
-- **Frontend:** Next.js 15 (`^15.1.0`), React 19 (`^19.0.0`), Tailwind CSS v4 (`^4.0.0`), `lucide-react`, `Inter` & `JetBrains Mono` (`next/font/google`)
+- **Frontend:** Next.js 15 (`^15.1.0`), React 19 (`^19.0.0`), Tailwind CSS v4 (`^4.0.0`), `lucide-react`, `react-markdown` + `remark-gfm` + `remark-breaks` + `rehype-sanitize`, `Inter` & `JetBrains Mono`
 - **Backend:** Custom Node.js HTTP + Socket.IO 4 (`^4.8.1`) server in TypeScript (`src/server/`)
 - **Data & Auth:** PostgreSQL (Neon), Prisma 7 (`^7.10.1`, `@prisma/adapter-pg`), Auth.js v5 (`next-auth@5.0.0-beta.32`), Zod (`^3.25.76`)
-- **Optional Scaling:** Redis (`ioredis` `^5.11.1`, `@socket.io/redis-adapter` `^8.3.0`), `rate-limiter-flexible` (`^7.4.0`)
+- **Optional Scaling & Storage:** Redis (`ioredis` `^5.11.1`, `@socket.io/redis-adapter` `^8.3.0`), `rate-limiter-flexible` (`^7.4.0`), Cloudflare R2 (`@aws-sdk/client-s3`, `@aws-sdk/s3-request-presigner`)
 - **Testing:** Vitest (`^3.2.7`), React Testing Library (`^16.3.3`), `vitest-axe` / `axe-core`
 
 ---
@@ -117,7 +119,7 @@ For sequence diagrams, state ownership, failure modes, and ADRs, see [docs/ARCHI
 | `npm run build:server` | Compiles `src/server/` via `tsc -p tsconfig.server.json` |
 | `npm start` | Starts production server (`node dist/server/index.js --prod`) |
 | `npm run lint` | Runs ESLint (`next lint`) |
-| `npm test` | Runs all 15 Vitest test suites (116 tests) |
+| `npm test` | Runs all 23 Vitest test suites (160 tests) |
 | `npm run db:generate` | Generates `@prisma/client` |
 | `npm run db:seed` | Seeds default rooms (`general`, `tech`, `design`, `random`) |
 
@@ -151,7 +153,7 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the complete Render setup, prod
 
 ## Testing, Security & Accessibility
 
-- **Testing:** `npm test` runs 15 Vitest suites (116 tests) covering Socket.IO events, auth/authorization, Zod/CORS/rate-limiting security, Prisma cursor pagination (when `DATABASE_URL_TEST` is set), React components, automated `axe-core` checks, and programmatic WCAG token contrast checks.
+- **Testing:** `npm test` runs 23 Vitest suites (160 tests) covering Socket.IO events, auth/authorization, Zod/CORS/rate-limiting security, presence heartbeat, Steps 8a–8c (read state, unreads, mentions, edit/delete, reactions, quote-replies, XSS markdown corpus, mocked R2 uploads), Prisma cursor pagination (when `DATABASE_URL_TEST` is set), React components, automated `axe-core` checks, and programmatic WCAG token contrast checks.
 - **Security:** `ALLOWED_ORIGINS` CORS allowlist (fails closed in production), CSP & security headers (`next.config.mjs`), server-side session verification on Socket.IO handshake, Zod validation on every event, per-socket rate limiting, and plain-text/React-node message rendering (no `dangerouslySetInnerHTML`).
 - **Accessibility:** Targets WCAG 2.2 AA. See [ACCESSIBILITY.md](ACCESSIBILITY.md) for coverage, commands, manual checklist, and known gaps.
 
@@ -170,10 +172,7 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the complete Render setup, prod
 
 ## Roadmap (Not Yet Implemented)
 
-- **Step 8a:** Unread channel counts (`Membership.lastReadAt`) and `@mentions`
-- **Step 8b:** Message edit, delete, emoji reactions, and threaded replies
-- **Step 8c:** Rich Markdown formatting and file/image uploads
-- **Step 8d:** Direct messages (DMs), private-room member invite UI, search, read receipts, moderation, and Playwright E2E tests
+- **Step 8d:** Direct messages (DMs), private-room member invite UI, full-text search, additional moderation tools, and Playwright E2E tests
 
 ---
 

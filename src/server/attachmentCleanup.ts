@@ -4,7 +4,7 @@ import {
   ATTACHMENT_CLEANUP_INTERVAL_MS,
   PENDING_ATTACHMENT_MAX_AGE_MS,
 } from "../types/constants";
-import type { AttachmentStorage } from "./r2";
+import type { StorageProvider } from "./storage";
 import type { ChatStateStore } from "./state";
 
 const CLEANUP_LOCK_KEY = "pulsechat:lock:attachment-cleanup";
@@ -18,13 +18,13 @@ export interface CleanupRunResult {
 }
 
 /**
- * Removes R2 objects for PENDING attachments older than maxAgeMs and any
+ * Removes remote objects for PENDING attachments older than maxAgeMs and any
  * DELETED attachments still awaiting object purge, then cleans up DB rows.
  * Safe to retry and safe across multiple instances when Redis is provided.
  */
 export async function runAttachmentCleanup(options: {
   store: ChatStateStore;
-  storage: AttachmentStorage;
+  storage: Pick<StorageProvider, "delete">;
   redis?: Redis | null;
   pendingMaxAgeMs?: number;
   now?: number;
@@ -67,7 +67,7 @@ export async function runAttachmentCleanup(options: {
 
     for (const att of stalePending) {
       try {
-        await storage.deleteObject(att.key);
+        await storage.delete(att.key);
         await store.purgeAttachmentRecord(att.id);
         expiredPendingCleaned += 1;
       } catch (err) {
@@ -79,7 +79,7 @@ export async function runAttachmentCleanup(options: {
     const deletedRows = await store.listDeletedAttachments(100);
     for (const att of deletedRows) {
       try {
-        await storage.deleteObject(att.key);
+        await storage.delete(att.key);
         await store.purgeAttachmentRecord(att.id);
         deletedPurged += 1;
       } catch (err) {
@@ -111,7 +111,7 @@ export async function runAttachmentCleanup(options: {
 
 export function startAttachmentCleanupTimer(options: {
   store: ChatStateStore;
-  storage: AttachmentStorage;
+  storage: Pick<StorageProvider, "delete">;
   redis?: Redis | null;
   intervalMs?: number;
 }): () => void {

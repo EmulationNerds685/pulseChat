@@ -13,7 +13,11 @@ import type {
 import type { AllowedImageMime } from "@/types/constants";
 import { runAttachmentCleanup } from "../src/server/attachmentCleanup";
 import { inspectImageHeader } from "../src/server/imageInspect";
-import type { AttachmentStorage, HeadObjectResult } from "../src/server/r2";
+import {
+  R2StorageProvider,
+  type HeadObjectResult,
+  type R2S3Adapter,
+} from "../src/server/storage";
 import { InMemoryChatStateStore } from "../src/server/state";
 import {
   startTestChatServer,
@@ -37,8 +41,7 @@ function makePngBytes(width = 16, height = 12): Uint8Array {
   return buf;
 }
 
-class MockAttachmentStorage implements AttachmentStorage {
-  readonly isConfigured = true;
+class MockR2Adapter implements R2S3Adapter {
   readonly objects = new Map<
     string,
     { bytes: Uint8Array; contentType: string; contentLength: number }
@@ -49,10 +52,6 @@ class MockAttachmentStorage implements AttachmentStorage {
     contentLength: number;
   }> = [];
   readonly deletedKeys: string[] = [];
-
-  getPublicUrl(key: string): string {
-    return `https://media.example.com/${key}`;
-  }
 
   async createPresignedPut(params: {
     key: string;
@@ -84,6 +83,21 @@ class MockAttachmentStorage implements AttachmentStorage {
     this.deletedKeys.push(key);
     this.objects.delete(key);
   }
+}
+
+function makeMockR2Provider() {
+  const adapter = new MockR2Adapter();
+  const provider = new R2StorageProvider(
+    {
+      accountId: "acc",
+      accessKeyId: "ak",
+      secretAccessKey: "sk",
+      bucket: "bucket",
+      publicBaseUrl: "https://media.example.com",
+    },
+    adapter
+  );
+  return { adapter, provider };
 }
 
 function joinRoom(s: TestClientSocket, roomId: string): Promise<JoinRoomAck> {
@@ -162,7 +176,7 @@ describe("Step 8c migration SQL & image header inspector", () => {
 
 describe("Step 8c server: R2 upload validation, confirm, send, delete & cleanup", () => {
   it("advertises uploadsEnabled=false when storage is unconfigured and rejects upload requests", async () => {
-    const harness = await startTestChatServer({ attachmentStorage: null });
+    const harness = await startTestChatServer({ storageProvider: null });
     try {
       const socket = await harness.connectClient({
         id: "u-alice",
@@ -184,10 +198,10 @@ describe("Step 8c server: R2 upload validation, confirm, send, delete & cleanup"
 
   it("enforces validation matrix, pins presign params, and verifies magic bytes/size on confirm", async () => {
     const store = new InMemoryChatStateStore();
-    const storage = new MockAttachmentStorage();
+    const { adapter: storage, provider } = makeMockR2Provider();
     const harness = await startTestChatServer({
       store,
-      attachmentStorage: storage,
+      storageProvider: provider,
       dailyUploadQuotaBytes: 4096,
     });
 
@@ -285,7 +299,9 @@ describe("Step 8c server: R2 upload validation, confirm, send, delete & cleanup"
       expect(okConfirm.ok).toBe(true);
       expect(okConfirm.attachment?.width).toBe(800);
       expect(okConfirm.attachment?.height).toBe(600);
-      expect(okConfirm.attachment?.url).toBe(`https://media.example.com/${key2}`);
+      expect(okConfirm.attachment?.url).toBe(
+        `/api/attachments/${req2.attachmentId}`
+      );
 
       // Quota exceeded (2048 used + 3000 > 4096)
       const overQuota = await requestUpload(alice, {
@@ -303,10 +319,10 @@ describe("Step 8c server: R2 upload validation, confirm, send, delete & cleanup"
 
   it("links READY attachments on send_message, blocks foreign/reused/wrong-room attachments, and cleans up on delete", async () => {
     const store = new InMemoryChatStateStore();
-    const storage = new MockAttachmentStorage();
+    const { adapter: storage, provider } = makeMockR2Provider();
     const harness = await startTestChatServer({
       store,
-      attachmentStorage: storage,
+      storageProvider: provider,
     });
 
     try {
@@ -381,7 +397,7 @@ describe("Step 8c server: R2 upload validation, confirm, send, delete & cleanup"
       expect(sent.ok).toBe(true);
       expect(sent.message?.attachments?.length).toBe(1);
       expect(sent.message?.attachments?.[0].url).toBe(
-        `https://media.example.com/${key}`
+        `/api/attachments/${req.attachmentId}`
       );
 
       // Reusing the same attachment ID on a second message is rejected
@@ -417,7 +433,7 @@ describe("Step 8c server: R2 upload validation, confirm, send, delete & cleanup"
       });
       const cleanupRes = await runAttachmentCleanup({
         store,
-        storage,
+        storage: provider,
         pendingMaxAgeMs: 0,
         now: Date.now() + 1000,
       });

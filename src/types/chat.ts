@@ -285,12 +285,33 @@ export interface ReactionUpdatePayload {
   reacted: boolean;
 }
 
+export type UploadInstruction =
+  | {
+      kind: "r2-put";
+      uploadUrl: string;
+      expiresAt: string;
+    }
+  | {
+      kind: "cloudinary-post";
+      uploadUrl: string;
+      fields: {
+        api_key: string;
+        timestamp: string;
+        signature: string;
+        public_id: string;
+        type: "authenticated";
+        allowed_formats: string;
+      };
+      expiresAt: string;
+    };
+
 export type RequestUploadPayload = z.input<typeof requestUploadSchema>;
 
 export interface RequestUploadAck {
   ok: boolean;
   attachmentId?: string;
   uploadUrl?: string;
+  upload?: UploadInstruction;
   expiresAt?: string;
   error?: string;
 }
@@ -300,6 +321,7 @@ export type ConfirmUploadPayload = z.input<typeof confirmUploadSchema>;
 export interface ConfirmUploadAck {
   ok: boolean;
   attachment?: MessageAttachment;
+  retryable?: boolean;
   error?: string;
 }
 

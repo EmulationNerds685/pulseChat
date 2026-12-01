@@ -16,11 +16,16 @@ This document records the accessibility architecture, automated checks, manual v
   - Visible `:focus-visible` ring (`2px solid --accent-hover`) across all interactive controls, including text inputs and modal fields.
   - Roving `tabIndex` with `ArrowUp` / `ArrowDown` / `Home` / `End` in `RoomList`, and arrow-key navigation in `ProfileModal`'s `Avatar style` and `Initials color` radiogroups.
   - `Modal` and `Drawer` primitives provide focus traps, `Escape` dismissal, scrim click dismissal, and focus restoration to the triggering element.
-  - `Escape` dismisses the message action toolbar and mobile owner overflow menu.
-  - `MessageComposer` documents `Enter` / `Shift+Enter` via `aria-describedby` and guards against sending during IME composition.
+  - `Escape` dismisses the message action toolbar, `<640px` message/header overflow menus (`role="menu"` with `ArrowUp`/`ArrowDown`), 8-emoji reaction picker (`ArrowLeft`/`ArrowRight`), inline edit mode, `"Replying to"` bar, `"Seen by"` reader popover, and `@mention` listbox.
+  - `ImageLightbox` uses the `Modal` primitive (focus trap, `Escape` dismiss, focus restore) plus `ArrowLeft`/`ArrowRight` navigation between multi-image attachments.
+  - `MessageComposer` documents `Enter` / `Shift+Enter` and `@mention` via `aria-describedby`, provides an accessible collapsible `"Formatting"` disclosure (`aria-expanded`/`aria-controls`), and guards against sending during IME composition.
 
 - **Screen Reader Semantics**
-  - Dedicated `role="log" aria-live="polite" aria-relevant="additions"` region in `MessageFeed` announces only newly arriving messages from other users (truncated to 160 characters), skipping initial history loads, history prepends, and the user's own messages.
+  - Dedicated `role="log" aria-live="polite" aria-relevant="additions"` region in `MessageFeed` announces only newly arriving non-deleted messages from other users (truncated to 160 characters), skipping initial history loads, history prepends, own messages, edits, reactions, and remote deletes.
+  - Caller-initiated message deletion announces `"Message deleted"` once in a polite `aria-live` region; upload failures announce politely (`"Upload failed for …"`).
+  - Reaction chips expose `aria-pressed` and descriptive `aria-label` (e.g., `"👍 3 reactions, including you"`).
+  - Markdown headings (`#`–`######`) render as bold `<p>` elements so user messages never disrupt page heading hierarchy; links expose their destination hostname on hover/focus and via screen-reader text.
+  - Broken attachment images render an accessible fallback (`"Image unavailable: <fileName>"`).
   - `TypingIndicator` debounces live-region announcements (400ms) in a polite `aria-live` region.
   - `ConnectionBanner` and `NoticeBanner` use `role="status"` (`aria-live="polite"`).
   - Icon-only buttons use TypeScript-enforced `IconButton` with required `aria-label`; decorative icons and adjacent avatars use `aria-hidden="true"` / `alt=""`.
@@ -37,11 +42,11 @@ This document records the accessibility architecture, automated checks, manual v
 ## 2. How to Run Automated A11y Tests
 
 ```bash
-# Run the full test suite (15 test files, 116 tests — includes axe-core + WCAG contrast tests)
+# Run the full test suite (23 test files, 160 tests — includes axe-core + WCAG contrast tests)
 npm test
 
-# Run only the accessibility tests (41 tests)
-npx vitest run tests/a11y-axe.test.tsx tests/a11y-contrast.test.ts
+# Run only the accessibility & Step 8a–8c axe tests
+npx vitest run tests/a11y-axe.test.tsx tests/a11y-contrast.test.ts tests/step8a-client.test.tsx tests/step8b-client.test.tsx tests/step8c-markdown.test.tsx tests/step8c-uploads-client.test.tsx
 ```
 
 - [tests/a11y-axe.test.tsx](tests/a11y-axe.test.tsx) (11 tests): runs `axe-core` via `vitest-axe` across Sign-in, Auth Error, 404, Error Boundary, Workspace Shell, all 4 Modals, Drawer, `MessageFeed`, and `MessageComposer`, plus roving `tabIndex` and live-log announcement tests.

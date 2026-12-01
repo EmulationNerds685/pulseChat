@@ -14,9 +14,9 @@ import type {
 import {
   DAILY_UPLOAD_QUOTA_BYTES,
   MARK_READ_THROTTLE_MS,
-  MAX_ATTACHMENT_SIZE_BYTES,
   MAX_ROOM_MEMBERS_QUERY_LIMIT,
   PRESENCE_HEARTBEAT_INTERVAL_MS,
+  type AllowedImageMime,
 } from "../types/constants";
 import {
   confirmUploadSchema,
@@ -38,12 +38,6 @@ import {
 } from "../types/schemas";
 import type { SocketAuthenticator } from "./auth";
 import { resolveCorsOrigin } from "./cors";
-import { inspectImageHeader } from "./imageInspect";
-import {
-  buildAttachmentKey,
-  sanitizeDisplayFileName,
-  type AttachmentStorage,
-} from "./r2";
 import {
   InMemoryChatRateLimiter,
   type ChatRateLimiter,
@@ -55,6 +49,7 @@ import {
   InMemoryChatStateStore,
   type ChatStateStore,
 } from "./state";
+import { sanitizeDisplayFileName, type StorageProvider } from "./storage";
 
 export interface AttachChatSocketServerOptions {
   roomCountsThrottleMs?: number;
@@ -62,7 +57,7 @@ export interface AttachChatSocketServerOptions {
   markReadThrottleMs?: number;
   dailyUploadQuotaBytes?: number;
   store?: ChatStateStore;
-  attachmentStorage?: AttachmentStorage | null;
+  storageProvider?: StorageProvider | null;
   rateLimiter?: ChatRateLimiter;
   rateLimits?: Partial<RateLimitConfigMap>;
   allowedOriginsEnv?: string;
@@ -105,10 +100,7 @@ export function attachChatSocketServer(
   const dailyUploadQuotaBytes =
     options.dailyUploadQuotaBytes ?? DAILY_UPLOAD_QUOTA_BYTES;
   const store: ChatStateStore = options.store ?? new InMemoryChatStateStore();
-  const storage: AttachmentStorage | null = options.attachmentStorage ?? null;
-  const resolveAttachmentUrl = storage
-    ? (key: string) => storage.getPublicUrl(key)
-    : undefined;
+  const storage: StorageProvider | null = options.storageProvider ?? null;
   const rateLimiter: ChatRateLimiter =
     options.rateLimiter ?? new InMemoryChatRateLimiter(options.rateLimits);
   const authenticateSocket: SocketAuthenticator =
@@ -401,7 +393,6 @@ export function attachChatSocketServer(
           store.getRoomHistory(targetRoomId, {
             limit: HISTORY_PAGE_SIZE,
             viewerUserId: authUser.id,
-            resolveAttachmentUrl,
           }),
           store.getUserLastReadMessageId(targetRoomId, authUser.id),
           store.getRoomReadStates(
@@ -637,7 +628,7 @@ export function attachChatSocketServer(
           }
           messageAttachments = validated.attachments.map((att) => ({
             id: att.id,
-            url: storage.getPublicUrl(att.key),
+            url: `/api/attachments/${att.id}`,
             fileName: att.fileName,
             width: att.width,
             height: att.height,
@@ -813,9 +804,9 @@ export function attachChatSocketServer(
         if (storage && result.deletedAttachmentKeys.length > 0) {
           void Promise.allSettled(
             result.deletedAttachmentKeys.map((key) =>
-              storage.deleteObject(key).catch((err) => {
+              storage.delete(key).catch((err) => {
                 console.error(
-                  `> Best-effort R2 delete failed for ${key} (cleanup job will retry):`,
+                  `> Best-effort storage delete failed for ${key} (cleanup job will retry):`,
                   err
                 );
               })
@@ -929,28 +920,30 @@ export function attachChatSocketServer(
           return;
         }
 
-        const key = buildAttachmentKey(roomId, authUser.id, mime);
         const safeName = sanitizeDisplayFileName(fileName);
-        const pending = await store.createPendingAttachment({
-          uploaderId: authUser.id,
+        const created = await storage.createUpload({
           roomId,
-          key,
+          userId: authUser.id,
           fileName: safeName,
           mime,
           size,
         });
 
-        const { uploadUrl, expiresAt } = await storage.createPresignedPut({
-          key,
-          contentType: mime,
-          contentLength: size,
+        const pending = await store.createPendingAttachment({
+          uploaderId: authUser.id,
+          roomId,
+          key: created.key,
+          fileName: safeName,
+          mime,
+          size,
         });
 
         ack?.({
           ok: true,
           attachmentId: pending.id,
-          uploadUrl,
-          expiresAt,
+          uploadUrl: created.upload.uploadUrl,
+          upload: created.upload,
+          expiresAt: created.upload.expiresAt,
         });
       } catch (err) {
         console.error("> Error in request_upload:", err);
@@ -1002,58 +995,33 @@ export function attachChatSocketServer(
 
         const rejectAndDelete = async (error: string) => {
           await store.markAttachmentDeleted(att.id);
-          await storage.deleteObject(att.key).catch((err) => {
+          await storage.delete(att.key).catch((err) => {
             console.error(`> Failed to delete rejected upload ${att.key}:`, err);
           });
-          ack?.({ ok: false, error });
+          ack?.({ ok: false, retryable: false, error });
         };
 
-        const head = await storage.headObject(att.key);
-        if (!head.exists || typeof head.contentLength !== "number") {
-          await rejectAndDelete("Uploaded file was not found in storage.");
-          return;
-        }
+        const verified = await storage.verifyUpload({
+          key: att.key,
+          expectedMime: att.mime as AllowedImageMime,
+          expectedSize: att.size,
+        });
 
-        if (
-          head.contentLength < 1 ||
-          head.contentLength > MAX_ATTACHMENT_SIZE_BYTES ||
-          head.contentLength !== att.size
-        ) {
-          await rejectAndDelete(
-            "Uploaded file size does not match the authorized upload."
-          );
-          return;
-        }
-
-        const normalizedHeadMime = head.contentType
-          ?.split(";")[0]
-          ?.trim()
-          .toLowerCase();
-        if (normalizedHeadMime && normalizedHeadMime !== att.mime) {
-          await rejectAndDelete(
-            "Uploaded content type does not match the authorized image type."
-          );
-          return;
-        }
-
-        const prefix = await storage.readObjectPrefix(att.key, 65_536);
-        const inspected = inspectImageHeader(prefix ?? new Uint8Array());
-        if (!inspected.ok) {
-          await rejectAndDelete(inspected.error);
-          return;
-        }
-        if (inspected.mime !== att.mime) {
-          await rejectAndDelete(
-            "Uploaded image bytes do not match the declared MIME type."
-          );
+        if (!verified.ok) {
+          if (verified.retryable) {
+            // Transient error (e.g. Cloudinary Admin API 429): keep PENDING & do NOT delete remote object
+            ack?.({ ok: false, retryable: true, error: verified.error });
+            return;
+          }
+          await rejectAndDelete(verified.error);
           return;
         }
 
         const ready = await store.markAttachmentReady(att.id, {
-          mime: inspected.mime,
-          size: head.contentLength,
-          width: inspected.width,
-          height: inspected.height,
+          mime: verified.mime,
+          size: verified.size,
+          width: verified.width,
+          height: verified.height,
         });
         if (!ready) {
           await rejectAndDelete("Attachment could not be finalized.");
@@ -1064,7 +1032,7 @@ export function attachChatSocketServer(
           ok: true,
           attachment: {
             id: ready.id,
-            url: storage.getPublicUrl(ready.key),
+            url: `/api/attachments/${ready.id}`,
             fileName: ready.fileName,
             width: ready.width,
             height: ready.height,
@@ -1244,7 +1212,6 @@ export function attachChatSocketServer(
           limit: limit ?? HISTORY_PAGE_SIZE,
           beforeId: cursor,
           viewerUserId: authUser.id,
-          resolveAttachmentUrl,
         });
 
         ack?.({

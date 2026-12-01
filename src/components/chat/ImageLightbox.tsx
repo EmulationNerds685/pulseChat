@@ -47,6 +47,10 @@ export default function ImageLightbox({
 
   const hasMultiple = attachments.length > 1;
   const isBroken = Boolean(failedIds[current.id]);
+  const downloadUrl =
+    current.url.startsWith("/api/attachments/") && !current.url.includes("?")
+      ? `${current.url}?download=1`
+      : current.url;
 
   return (
     <Modal
@@ -116,7 +120,7 @@ export default function ImageLightbox({
             )}
           </div>
           <a
-            href={current.url}
+            href={downloadUrl}
             download={current.fileName}
             target="_blank"
             rel="noopener noreferrer"

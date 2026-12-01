@@ -585,7 +585,9 @@ export class InMemoryChatStateStore implements ChatStateStore {
           .filter((a) => a.messageId === msg.id && a.status === "READY")
           .map((a) => ({
             id: a.id,
-            url: resolveAttachmentUrl ? resolveAttachmentUrl(a.key) : a.key,
+            url: resolveAttachmentUrl
+              ? resolveAttachmentUrl(a.key)
+              : `/api/attachments/${a.id}`,
             fileName: a.fileName,
             width: a.width,
             height: a.height,

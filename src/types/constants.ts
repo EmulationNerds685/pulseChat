@@ -53,3 +53,8 @@ export const MAX_IMAGE_DIMENSION = 8000;
 export const UPLOAD_PRESIGN_TTL_SECONDS = 300; // 5 minutes
 export const PENDING_ATTACHMENT_MAX_AGE_MS = 60 * 60 * 1000; // 1 hour
 export const ATTACHMENT_CLEANUP_INTERVAL_MS = 15 * 60 * 1000; // 15 minutes
+export const ALLOWED_THUMBNAIL_WIDTHS = [320, 640, 1280] as const;
+export const DEFAULT_THUMBNAIL_WIDTH = 640;
+export const ATTACHMENT_STREAM_TIMEOUT_MS = 10_000;
+export const ATTACHMENT_STREAM_MAX_BYTES =
+  MAX_ATTACHMENT_SIZE_BYTES + 64 * 1024; // 5 MB + 64 KB margin

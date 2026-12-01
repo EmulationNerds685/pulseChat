@@ -898,7 +898,7 @@ export class PrismaChatStateStore implements ChatStateStore {
           ? []
           : row.attachments.map((a) => ({
             id: a.id,
-            url: resolveUrl ? resolveUrl(a.key) : a.key,
+            url: resolveUrl ? resolveUrl(a.key) : `/api/attachments/${a.id}`,
             fileName: a.fileName,
             width: a.width,
             height: a.height,

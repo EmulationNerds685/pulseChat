@@ -26,7 +26,12 @@ Configure these environment variables in your Render service (**Environment** ta
 | `AUTH_GITHUB_SECRET` | **Yes** | `<github-oauth-client-secret>` | GitHub OAuth App client secret. |
 | `AUTH_GOOGLE_ID` | **Yes** | `<google-oauth-client-id>` | Google OAuth 2.0 Web Client ID. |
 | `AUTH_GOOGLE_SECRET` | **Yes** | `<google-oauth-client-secret>` | Google OAuth 2.0 Web Client secret. |
-| `REDIS_URL` | Optional | `rediss://default:<pass>@<host>:<port>` | Required only when scaling to **2+ instances** (enables `@socket.io/redis-adapter`, shared presence, typing, and rate limits). Leave unset on a single instance to use in-memory stores. |
+| `REDIS_URL` | Optional | `rediss://default:<pass>@<host>:<port>` | Required only when scaling to **2+ instances** (enables `@socket.io/redis-adapter`, shared presence, typing, rate limits, and distributed attachment cleanup lock). Leave unset on a single instance to use in-memory stores. |
+| `R2_ACCOUNT_ID` | Optional (all 5 `R2_*` required together) | `<cloudflare-account-id>` | Cloudflare account ID for R2 S3 API endpoint (`https://<id>.r2.cloudflarestorage.com`, also added to CSP `connect-src`). |
+| `R2_ACCESS_KEY_ID` | Optional | `<r2-access-key-id>` | Cloudflare R2 S3 API access key ID (scoped to the upload bucket). |
+| `R2_SECRET_ACCESS_KEY` | Optional | `<r2-secret-access-key>` | Cloudflare R2 S3 API secret access key. |
+| `R2_BUCKET` | Optional | `<r2-bucket-name>` | Target R2 bucket name. |
+| `R2_PUBLIC_BASE_URL` | Optional | `https://media.example.com` | Public base URL for serving verified image attachments (origin added to CSP `img-src` and `connect-src`). When all `R2_*` vars are unset, upload UI is hidden automatically. |
 
 ---
 
@@ -45,6 +50,20 @@ Configure both local and production URIs in your GitHub and Google dashboards:
 - **Authorized redirect URIs:**
   - `http://localhost:3000/api/auth/callback/google`
   - `https://<your-service>.onrender.com/api/auth/callback/google`
+
+### Cloudflare R2 Bucket CORS (Manual Dashboard Setting — Required Only If Image Uploads Are Enabled)
+Configure CORS on your R2 bucket so browser direct presigned `PUT` uploads succeed:
+```json
+[
+  {
+    "AllowedOrigins": ["https://<your-service>.onrender.com", "http://localhost:3000"],
+    "AllowedMethods": ["PUT", "GET", "HEAD"],
+    "AllowedHeaders": ["Content-Type"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
 
 ---
 

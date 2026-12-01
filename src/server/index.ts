@@ -13,7 +13,7 @@ import {
   type ChatPresenceStore,
 } from "./presence";
 import { PrismaChatStateStore } from "./prismaState";
-import { createR2StorageFromEnv } from "./r2";
+import { getStorageProviderFromEnv } from "./storage";
 import {
   InMemoryChatRateLimiter,
   RedisChatRateLimiter,
@@ -87,14 +87,14 @@ app.prepare().then(() => {
 
   const { store, authenticateSocket, rateLimiter, redis, checkDb } =
     createBackendServices();
-  const attachmentStorage = createR2StorageFromEnv();
-  if (attachmentStorage) {
-    console.log("> Cloudflare R2 image uploads enabled.");
+  const storageProvider = getStorageProviderFromEnv();
+  if (storageProvider) {
+    console.log(`> Image uploads enabled (provider: ${storageProvider.name}).`);
   }
-  const stopAttachmentCleanup = attachmentStorage
+  const stopAttachmentCleanup = storageProvider
     ? startAttachmentCleanupTimer({
         store,
-        storage: attachmentStorage,
+        storage: storageProvider,
         redis: redis?.client,
       })
     : null;
@@ -137,7 +137,7 @@ app.prepare().then(() => {
 
   const { io } = attachChatSocketServer(httpServer, {
     store,
-    attachmentStorage,
+    storageProvider,
     authenticateSocket,
     rateLimiter,
     adapter: redis?.adapter,

@@ -19,6 +19,13 @@ function computeAspectRatio(att: MessageAttachment): string {
   return "4 / 3";
 }
 
+function buildThumbnailUrl(url: string): string {
+  if (url.startsWith("/api/attachments/") && !url.includes("?")) {
+    return `${url}?w=640`;
+  }
+  return url;
+}
+
 export default function MessageAttachments({
   attachments,
   isMe,
@@ -62,7 +69,7 @@ export default function MessageAttachments({
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={att.url}
+                  src={buildThumbnailUrl(att.url)}
                   alt={att.fileName}
                   width={att.width ?? undefined}
                   height={att.height ?? undefined}

@@ -141,4 +141,44 @@ describe("Step 8c client: upload UX, attachments grid & lightbox", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("renders verify-retry state on 429 and retries confirm_upload only without re-uploading", () => {
+    const onRetryConfirm = vi.fn();
+    const drafts: DraftAttachment[] = [
+      {
+        localId: "d-retry",
+        attachmentId: "att-429",
+        fileName: "photo.png",
+        previewUrl: "blob:retry-preview",
+        progress: 100,
+        status: "verify-retry",
+        error: "Rate limited",
+      },
+    ];
+
+    render(
+      <MessageComposer
+        connected={true}
+        roomLabel="#general"
+        uploadsEnabled={true}
+        draftAttachments={drafts}
+        hasUploading={true}
+        onAddFiles={vi.fn()}
+        onRetryConfirm={onRetryConfirm}
+        onRemoveDraft={vi.fn()}
+        onSendMessage={vi.fn()}
+        onDraftChange={vi.fn()}
+        onStopTyping={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Uploaded, verifying failed"
+    );
+    const retryBtn = screen.getByRole("button", {
+      name: "Retry verification for photo.png",
+    });
+    fireEvent.click(retryBtn);
+    expect(onRetryConfirm).toHaveBeenCalledWith("d-retry");
+  });
 });

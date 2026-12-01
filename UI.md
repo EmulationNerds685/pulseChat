@@ -1,6 +1,6 @@
 # PulseChat UI Architecture & Design System
 
-> Last verified against commit `27e1101` (plus uncommitted UI-7 accessibility pass in working tree).
+> Last verified against commit `4beb9db` (Steps 8a, 8b, and 8c complete).
 
 ---
 
@@ -54,7 +54,7 @@ All colors, radii, typography, and motion durations are defined as CSS custom pr
 | `IconButton` | Requires `aria-label` (TypeScript-enforced) | Wraps `Button size="icon"` |
 | `Input` / `Textarea` | `label`, `error`, `hint` | Auto-generated IDs linking `label`, `aria-invalid`, `aria-describedby`, `role="alert"` error |
 | `Checkbox` | `label` | Styled native checkbox with visible focus |
-| `Badge` | `variant`: `count \| status`; `tone`: `neutral \| accent \| success \| warning \| danger` | `accent` count reserved for future unread badges; room online counts use `neutral` |
+| `Badge` | `variant`: `count \| status`; `tone`: `neutral \| accent \| success \| warning \| danger` | `accent` count used for unread/mention channel badges (`99+` cap); room online counts use `neutral` |
 | `Avatar` | `name`, `color`, `image`, `avatarMode`, `size` (`sm \| md \| lg`), `status`, `decorative` | Shows OAuth photo only when `avatarMode !== "COLOR"` and `image` exists; `alt=""` + `aria-hidden` when `decorative` |
 | `Modal` | `open`, `onClose`, `title`, `description` | Portal to `document.body`, `role="dialog"`, `aria-modal`, focus trap, `Escape` & scrim close, focus restore |
 | `Drawer` | `open`, `onClose`, `side` (`left \| right`), `label`, `backdropClassName` | Portal drawer with focus trap, `Escape` & scrim close, focus restore, safe-area inset padding |
@@ -78,11 +78,11 @@ All colors, radii, typography, and motion durations are defined as CSS custom pr
 
 ## 5. Chat Component Map (`src/components/chat/`)
 
-- **Layout & Navigation:** `ChatWorkspace`, `ChannelSidebar`, `RoomList` (roving `tabIndex` + filter input when `> 8` rooms), `RoomListItem` (`aria-current="page"`, mono name, muted online count), `UserFooter`, `OnlineUsersSidebar` (with `OnlineUsersSkeleton`), `RoomHeader` (`h1` mono name, `Lock`/`Hash`, inline owner actions at `sm+`, `role="menu"` overflow menu below `640px`).
+- **Layout & Navigation:** `ChatWorkspace` (with feed drag-and-drop overlay when R2 uploads enabled), `ChannelSidebar` (with `"Mark all as read"`), `RoomList` (roving `tabIndex` + filter input when `> 8` rooms), `RoomListItem` (`aria-current="page"`, mono name, unread & `@` mention accent badges capped at `99+`, muted online count), `UserFooter`, `OnlineUsersSidebar` (with `OnlineUsersSkeleton` and `avatarMode` support), `RoomHeader` (`h1` mono name, `Lock`/`Hash`, inline owner actions at `sm+`, `role="menu"` overflow menu below `640px`).
 - **Status:** `ConnectionBanner` (`role="status"`, warning when disconnected, ~2s `"Back online"` on recovery), `NoticeBanner` (dismissible `role="status"`).
-- **Feed & Messages:** `MessageFeed` (client-side `transformSystemMessages` + `groupTransformedMessages`, date separators, `MessageFeedSkeleton` on room switch, dedicated `role="log" aria-live="polite"` for incoming messages from others), `MessageItem` (grouped bubbles with `4px` corners, own messages right-aligned without avatar/name, hover/focus/touch Copy toolbar with `Escape` dismiss, `text-3xl` borderless emoji-only rendering, safe fenced/inline code blocks, `>1200`-char collapse), `SystemMessage` + `SystemSummaryPill`, `EmptyRoomState`, `JumpToLatestPill`.
-- **Input:** `TypingIndicator` (fixed `h-5` slot, `motion-safe:animate-bounce` dots, 400ms debounced live region), `MessageComposer` (auto-growing textarea to `192px`, IME-safe `Enter`/`Shift+Enter`, `aria-describedby` shortcut hint, 90%/100% character counter, disabled `"Reconnecting…"` state).
-- **Modals:** `CreateRoomModal` (live `slugifyRoomName` preview, description counter, private switch), `EditRoomModal`, `DeleteRoomDialog` (type-to-confirm room name), `ProfileModal` (live preview, `OAuth photo` vs. `Color initials` radiogroup, 8-color radio swatch picker).
+- **Feed & Messages:** `MessageFeed` (client-side `transformSystemMessages` + `groupTransformedMessages`, date separators, `Unread` divider, `MessageFeedSkeleton` on room switch, dedicated `role="log" aria-live="polite"` for newly arriving messages from others — edits/reactions/remote deletes are not announced), `MessageItem` (grouped bubbles with `4px` corners, own messages right-aligned without avatar/name, hover/focus/touch action toolbar with Reply/React/Copy/Edit/Delete + `<640px` `role="menu"` overflow, inline edit mode with `(edited)` tooltip, muted `"This message was deleted"` tombstone, reaction chips with `aria-pressed` + 8-emoji picker popover, clickable quote-reply block with jump highlight, delivery status `Sending…` / `Failed` + `Retry`, `text-3xl` borderless emoji-only rendering, `>1200`-char collapse), `MarkdownContent` (sanitized GFM markdown with `CodeBlockCard` Copy, headings-as-bold, link hostname tooltip, mention chips outside code blocks), `MessageAttachments` (reserved `aspect-ratio` lazy image grid + broken-image fallback), `ImageLightbox` (`Modal` primitive, `ArrowLeft`/`ArrowRight`, download link), `SeenByIndicator` (reciprocal `"Seen by"` line + reader popover), `SystemMessage` + `SystemSummaryPill`, `EmptyRoomState`, `JumpToLatestPill`.
+- **Input:** `TypingIndicator` (fixed `h-5` slot, `motion-safe:animate-bounce` dots, 400ms debounced live region), `MessageComposer` (auto-growing textarea to `192px`, IME-safe `Enter`/`Shift+Enter`, `@mention` combobox/listbox autocomplete, `"Replying to"` bar with `Escape` cancel, collapsible `"Formatting"` hint disclosure, optional Attach `IconButton` + paste-from-clipboard + preview strip with progress/error/remove hidden when R2 is unconfigured, 90%/100% character counter, disabled `"Reconnecting…"` state).
+- **Modals:** `CreateRoomModal` (live `slugifyRoomName` preview, description counter, private switch), `EditRoomModal`, `DeleteRoomDialog` (type-to-confirm room name), `DeleteMessageDialog` (message soft-delete confirmation), `ProfileModal` (live preview, `OAuth photo` vs. `Color initials` radiogroup, 8-color radio swatch picker, `Send read receipts` switch, opt-in browser mention notifications).
 
 ---
 
@@ -111,7 +111,7 @@ All `/dev/*` routes return `404` (`notFound()`) when `NODE_ENV === "production"`
 | Route | Purpose |
 | --- | --- |
 | `/dev/ui` | Interactive showcase of all `src/components/ui/` primitives |
-| `/dev/chat` | `MessageFeed`, `JumpToLatestPill`, `TypingIndicator`, and `MessageComposer` with all edge cases (grouping, day changes, 24-char names, 2000-char collapse, long URL, emoji-only, code blocks, unclosed fence, system messages) + `375px` & connection toggles |
+| `/dev/chat` | `MessageFeed`, `JumpToLatestPill`, `TypingIndicator`, and `MessageComposer` with all edge cases (grouping, day changes, 24-char names, 2000-char collapse, long URL, emoji-only, markdown + code blocks, unclosed fence, `@mentions`, delivery status, `"Seen by"` reader counts, unread divider, edited, deleted tombstone, reactions, quote-replies, mock image attachments + lightbox, `Owner Mod` toggle) + `375px` & connection toggles |
 | `/dev/shell` | Sidebars, drawers, `RoomHeader` (owner/member), `ConnectionBanner`, 3 vs. 15 rooms filter, and all 4 modals + `375px` toggle |
 | `/dev/states` | Sign-in card, every Auth Error variant, Workspace/Feed/Users skeletons, Error Boundary, 404 Not Found, and interactive system-message collapse + `375px` toggle |
 
@@ -119,9 +119,8 @@ All `/dev/*` routes return `404` (`notFound()`) when `NODE_ENV === "production"`
 
 ## 9. Known UI Gaps
 
-- Unread channel badges (accent `Badge` variant is built, not wired until Step 8a).
-- Message hover toolbar currently exposes **Copy** only (structured as `MessageAction[]` for future Reply/React/Edit/Delete in Step 8b).
 - No light theme yet (CSS variables are structured for a future `[data-theme="light"]` override).
+- Private-room member invite/revoke UI and Direct Messages (DMs) are not yet implemented (Step 8d).
 
 ---
 

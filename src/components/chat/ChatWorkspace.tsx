@@ -167,6 +167,7 @@ export default function ChatWorkspace({
     hasUploading,
     announcement: uploadAnnouncement,
     addFiles,
+    retryConfirm,
     removeDraft,
     clearDrafts,
   } = useImageUploads({
@@ -509,6 +510,7 @@ export default function ChatWorkspace({
             hasUploading={hasUploading}
             uploadAnnouncement={uploadAnnouncement}
             onAddFiles={addFiles}
+            onRetryConfirm={retryConfirm}
             onRemoveDraft={removeDraft}
             onClearDrafts={clearDrafts}
             onCancelReply={() => setReplyingTo(null)}

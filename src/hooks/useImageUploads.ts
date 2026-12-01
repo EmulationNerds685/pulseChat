@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getSocket } from "@/lib/socket";
-import type { MessageAttachment } from "@/types/chat";
+import type { MessageAttachment, UploadInstruction } from "@/types/chat";
 import {
   ALLOWED_IMAGE_MIMES,
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -10,10 +10,16 @@ import {
   type AllowedImageMime,
 } from "@/types/constants";
 
-export type DraftUploadStatus = "uploading" | "ready" | "error";
+export type DraftUploadStatus =
+  | "uploading"
+  | "verifying"
+  | "verify-retry"
+  | "ready"
+  | "error";
 
 export interface DraftAttachment {
   localId: string;
+  attachmentId?: string;
   fileName: string;
   previewUrl: string;
   progress: number;
@@ -26,7 +32,7 @@ function isAllowedImageMime(mime: string): mime is AllowedImageMime {
   return (ALLOWED_IMAGE_MIMES as readonly string[]).includes(mime);
 }
 
-function uploadWithProgress(
+function uploadToR2Put(
   url: string,
   file: File,
   contentType: string,
@@ -55,6 +61,39 @@ function uploadWithProgress(
   });
 }
 
+function uploadToCloudinaryPost(
+  instruction: Extract<UploadInstruction, { kind: "cloudinary-post" }>,
+  file: File,
+  onProgress: (percent: number) => void
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", instruction.uploadUrl, true);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) {
+        onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(100);
+        resolve();
+      } else {
+        reject(new Error(`Upload failed (HTTP ${xhr.status}).`));
+      }
+    };
+    xhr.onerror = () => reject(new Error("Network error during upload."));
+    xhr.onabort = () => reject(new Error("Upload cancelled."));
+
+    const form = new FormData();
+    for (const [key, value] of Object.entries(instruction.fields)) {
+      form.append(key, value);
+    }
+    form.append("file", file);
+    xhr.send(form);
+  });
+}
+
 export function useImageUploads({
   roomId,
   enabled,
@@ -70,7 +109,11 @@ export function useImageUploads({
   draftsRef.current = drafts;
 
   const revokeUrl = (url: string) => {
-    if (url && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+    if (
+      url &&
+      typeof URL !== "undefined" &&
+      typeof URL.revokeObjectURL === "function"
+    ) {
       try {
         URL.revokeObjectURL(url);
       } catch {
@@ -79,7 +122,6 @@ export function useImageUploads({
     }
   };
 
-  // Clear drafts on room change
   useEffect(() => {
     for (const d of draftsRef.current) {
       revokeUrl(d.previewUrl);
@@ -88,7 +130,6 @@ export function useImageUploads({
     setAnnouncement("");
   }, [roomId]);
 
-  // Cleanup object URLs on unmount
   useEffect(() => {
     return () => {
       for (const d of draftsRef.current) {
@@ -106,6 +147,58 @@ export function useImageUploads({
     []
   );
 
+  const runConfirmUpload = useCallback(
+    async (localId: string, attachmentId: string, fileName: string) => {
+      updateDraft(localId, (d) => ({
+        ...d,
+        attachmentId,
+        status: "verifying",
+        error: undefined,
+      }));
+
+      const socket = getSocket();
+      const confirmRes = await new Promise<{
+        ok: boolean;
+        attachment?: MessageAttachment;
+        retryable?: boolean;
+        error?: string;
+      }>((resolve) => {
+        socket.emit("confirm_upload", { attachmentId }, resolve);
+      });
+
+      if (!confirmRes.ok || !confirmRes.attachment) {
+        const msg = confirmRes.error || "Upload verification failed.";
+        if (confirmRes.retryable) {
+          updateDraft(localId, (d) => ({
+            ...d,
+            attachmentId,
+            status: "verify-retry",
+            error: msg,
+          }));
+          setAnnouncement(`Verification delayed for ${fileName}: ${msg}`);
+          return;
+        }
+        updateDraft(localId, (d) => ({
+          ...d,
+          status: "error",
+          error: msg,
+        }));
+        setAnnouncement(`Upload failed for ${fileName}: ${msg}`);
+        return;
+      }
+
+      updateDraft(localId, (d) => ({
+        ...d,
+        attachmentId,
+        status: "ready",
+        progress: 100,
+        error: undefined,
+        attachment: confirmRes.attachment,
+      }));
+    },
+    [updateDraft]
+  );
+
   const uploadSingleFile = useCallback(
     async (localId: string, file: File, targetRoomId: string) => {
       const socket = getSocket();
@@ -114,6 +207,7 @@ export function useImageUploads({
         ok: boolean;
         attachmentId?: string;
         uploadUrl?: string;
+        upload?: UploadInstruction;
         error?: string;
       }>((resolve) => {
         socket.emit(
@@ -128,22 +222,43 @@ export function useImageUploads({
         );
       });
 
-      if (!reqRes.ok || !reqRes.attachmentId || !reqRes.uploadUrl) {
+      const instruction: UploadInstruction | undefined =
+        reqRes.upload ??
+        (reqRes.uploadUrl
+          ? {
+              kind: "r2-put",
+              uploadUrl: reqRes.uploadUrl,
+              expiresAt: "",
+            }
+          : undefined);
+
+      if (!reqRes.ok || !reqRes.attachmentId || !instruction) {
         const msg = reqRes.error || "Upload request rejected.";
         updateDraft(localId, (d) => ({ ...d, status: "error", error: msg }));
         setAnnouncement(`Upload failed for ${file.name}: ${msg}`);
         return;
       }
 
+      updateDraft(localId, (d) => ({
+        ...d,
+        attachmentId: reqRes.attachmentId,
+      }));
+
       try {
-        await uploadWithProgress(
-          reqRes.uploadUrl,
-          file,
-          file.type,
-          (progress) => {
+        if (instruction.kind === "cloudinary-post") {
+          await uploadToCloudinaryPost(instruction, file, (progress) => {
             updateDraft(localId, (d) => ({ ...d, progress }));
-          }
-        );
+          });
+        } else {
+          await uploadToR2Put(
+            instruction.uploadUrl,
+            file,
+            file.type,
+            (progress) => {
+              updateDraft(localId, (d) => ({ ...d, progress }));
+            }
+          );
+        }
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : "Could not upload image.";
@@ -152,33 +267,20 @@ export function useImageUploads({
         return;
       }
 
-      const confirmRes = await new Promise<{
-        ok: boolean;
-        attachment?: MessageAttachment;
-        error?: string;
-      }>((resolve) => {
-        socket.emit(
-          "confirm_upload",
-          { attachmentId: reqRes.attachmentId! },
-          resolve
-        );
-      });
+      await runConfirmUpload(localId, reqRes.attachmentId, file.name || "image");
+    },
+    [runConfirmUpload, updateDraft]
+  );
 
-      if (!confirmRes.ok || !confirmRes.attachment) {
-        const msg = confirmRes.error || "Upload verification failed.";
-        updateDraft(localId, (d) => ({ ...d, status: "error", error: msg }));
-        setAnnouncement(`Upload failed for ${file.name}: ${msg}`);
+  const retryConfirm = useCallback(
+    (localId: string) => {
+      const target = draftsRef.current.find((d) => d.localId === localId);
+      if (!target || target.status !== "verify-retry" || !target.attachmentId) {
         return;
       }
-
-      updateDraft(localId, (d) => ({
-        ...d,
-        status: "ready",
-        progress: 100,
-        attachment: confirmRes.attachment,
-      }));
+      void runConfirmUpload(localId, target.attachmentId, target.fileName);
     },
-    [updateDraft]
+    [runConfirmUpload]
   );
 
   const addFiles = useCallback(
@@ -284,7 +386,13 @@ export function useImageUploads({
   }, []);
 
   const hasUploading = useMemo(
-    () => drafts.some((d) => d.status === "uploading"),
+    () =>
+      drafts.some(
+        (d) =>
+          d.status === "uploading" ||
+          d.status === "verifying" ||
+          d.status === "verify-retry"
+      ),
     [drafts]
   );
 
@@ -302,6 +410,7 @@ export function useImageUploads({
     readyAttachments,
     announcement,
     addFiles,
+    retryConfirm,
     removeDraft,
     clearDrafts,
   };
