@@ -2,6 +2,8 @@ import { z } from "zod";
 import {
   ALLOWED_IMAGE_MIMES,
   ALLOWED_REACTION_EMOJIS,
+  DM_SEARCH_MAX_LENGTH,
+  DM_SEARCH_MIN_LENGTH,
   MAX_ATTACHMENT_SIZE_BYTES,
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_MENTIONS_PER_MESSAGE,
@@ -143,6 +145,28 @@ export const requestUploadSchema = z.object({
 
 export const confirmUploadSchema = z.object({
   attachmentId: idTokenSchema,
+});
+
+export const startDmSchema = z.object({
+  userId: idTokenSchema,
+});
+
+export const searchUsersSchema = z.object({
+  query: z
+    .string({ required_error: "Search query is required." })
+    .trim()
+    .min(
+      DM_SEARCH_MIN_LENGTH,
+      `Enter at least ${DM_SEARCH_MIN_LENGTH} characters to search.`
+    )
+    .max(
+      DM_SEARCH_MAX_LENGTH,
+      `Search query must be at most ${DM_SEARCH_MAX_LENGTH} characters.`
+    ),
+});
+
+export const hideDmSchema = z.object({
+  roomId: roomSlugSchema,
 });
 
 export const editMessageSchema = z.object({

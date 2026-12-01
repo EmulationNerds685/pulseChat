@@ -11,6 +11,8 @@ import { isOwnMessage } from "@/lib/chatUiHelpers";
 import type {
   AvatarMode,
   ChatMessage,
+  DmSummary,
+  DmUserSummary,
   MessageReplyPreview,
   OnlineUser,
   RoomMemberSummary,
@@ -29,6 +31,7 @@ import EditRoomModal from "./EditRoomModal";
 import JumpToLatestPill from "./JumpToLatestPill";
 import MessageComposer from "./MessageComposer";
 import MessageFeed from "./MessageFeed";
+import NewDmModal from "./NewDmModal";
 import NoticeBanner from "./NoticeBanner";
 import OnlineUsersSidebar from "./OnlineUsersSidebar";
 import ProfileModal from "./ProfileModal";
@@ -47,6 +50,7 @@ export interface ChatWorkspaceProps {
   uploadsEnabled?: boolean;
   currentRoomId: string;
   rooms: RoomSummary[];
+  dms?: DmSummary[];
   unreadByRoom?: Record<string, RoomUnreadCount>;
   unreadDividerMessageId?: string | null;
   readStates?: RoomReadState[];
@@ -71,6 +75,11 @@ export interface ChatWorkspaceProps {
     updates: { name?: string; description?: string; isPrivate?: boolean }
   ) => Promise<string | null>;
   onDeleteRoom?: (roomId: string) => Promise<string | null>;
+  onSearchUsers?: (
+    query: string
+  ) => Promise<{ ok: boolean; users?: DmUserSummary[]; error?: string }>;
+  onStartDm?: (userId: string) => Promise<string | null>;
+  onHideDm?: (roomId: string) => Promise<string | null>;
   onUpdateProfile?: (
     name: string,
     avatarColor: string,
@@ -113,6 +122,7 @@ export default function ChatWorkspace({
   uploadsEnabled = false,
   currentRoomId,
   rooms,
+  dms = [],
   unreadByRoom,
   unreadDividerMessageId = null,
   readStates = [],
@@ -130,6 +140,9 @@ export default function ChatWorkspace({
   onCreateRoom,
   onEditRoom,
   onDeleteRoom,
+  onSearchUsers,
+  onStartDm,
+  onHideDm,
   onUpdateProfile,
   onSendMessage,
   onRetryMessage,
@@ -146,6 +159,7 @@ export default function ChatWorkspace({
   onLeave,
 }: ChatWorkspaceProps) {
   const [creatingRoom, setCreatingRoom] = useState(false);
+  const [startingDm, setStartingDm] = useState(false);
   const [editingRoom, setEditingRoom] = useState(false);
   const [confirmingDeleteRoom, setConfirmingDeleteRoom] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
@@ -177,8 +191,10 @@ export default function ChatWorkspace({
   });
 
   const activeRoom = rooms.find((r) => r.id === currentRoomId);
+  const activeDm = dms.find((d) => d.id === currentRoomId) ?? null;
+  const isDirectRoom = Boolean(activeDm);
   const isRoomOwner = Boolean(
-    activeRoom?.ownerId && activeRoom.ownerId === currentUserId
+    !isDirectRoom && activeRoom?.ownerId && activeRoom.ownerId === currentUserId
   );
   const otherTyping = typingUsers.filter((u) => u.id !== socketId);
 
@@ -207,6 +223,12 @@ export default function ChatWorkspace({
   } = useDrawers({
     currentRoomId,
   });
+
+  useEffect(() => {
+    if (isDirectRoom) {
+      closeUsersDrawer();
+    }
+  }, [isDirectRoom, closeUsersDrawer]);
 
   const {
     feedRef,
@@ -361,8 +383,10 @@ export default function ChatWorkspace({
     return map;
   }, [currentUserId, username, onlineUsers, mentionCandidates, readStates, messages]);
 
-  const roomName = activeRoom?.name || currentRoomId;
-  const isPrivate = Boolean(activeRoom?.isPrivate);
+  const roomName = activeDm
+    ? activeDm.peer.name
+    : activeRoom?.name || currentRoomId;
+  const isPrivate = isDirectRoom || Boolean(activeRoom?.isPrivate);
 
   return (
     <div className="h-dvh flex bg-canvas text-text overflow-hidden">
@@ -377,6 +401,7 @@ export default function ChatWorkspace({
         open={showRoomsDrawer}
         onClose={closeRoomsDrawer}
         rooms={rooms}
+        dms={dms}
         currentRoomId={currentRoomId}
         unreadByRoom={unreadByRoom}
         onSelectRoom={handleSelectRoom}
@@ -384,6 +409,14 @@ export default function ChatWorkspace({
           closeRoomsDrawer();
           setCreatingRoom(true);
         }}
+        onOpenNewDm={
+          onSearchUsers && onStartDm
+            ? () => {
+                closeRoomsDrawer();
+                setStartingDm(true);
+              }
+            : undefined
+        }
         onMarkAllRead={onMarkAllRead}
         username={username}
         avatarColor={avatarColor}
@@ -447,6 +480,7 @@ export default function ChatWorkspace({
         )}
         <RoomHeader
           activeRoom={activeRoom}
+          activeDm={activeDm}
           currentRoomId={currentRoomId}
           isRoomOwner={isRoomOwner}
           canEditRoom={Boolean(onEditRoom)}
@@ -455,6 +489,13 @@ export default function ChatWorkspace({
           onOpenRoomsDrawer={openRoomsDrawer}
           onOpenEditRoom={() => setEditingRoom(true)}
           onOpenDeleteRoom={() => setConfirmingDeleteRoom(true)}
+          onHideDm={
+            activeDm && onHideDm
+              ? () => {
+                  void onHideDm(activeDm.id);
+                }
+              : undefined
+          }
           onToggleUsersDrawer={toggleUsersDrawer}
         />
 
@@ -471,6 +512,7 @@ export default function ChatWorkspace({
           socketId={socketId}
           roomName={roomName}
           isPrivate={isPrivate}
+          isDirect={isDirectRoom}
           hasMoreHistory={hasMoreHistory}
           loadingMoreHistory={loadingMoreHistory}
           loadingHistory={loadingHistory}
@@ -502,8 +544,9 @@ export default function ChatWorkspace({
 
           <MessageComposer
             connected={connected}
-            roomLabel={isPrivate ? roomName : `#${roomName}`}
-            mentionCandidates={combinedMentionCandidates}
+            roomLabel={isDirectRoom ? roomName : isPrivate ? roomName : `#${roomName}`}
+            isDirect={isDirectRoom}
+            mentionCandidates={isDirectRoom ? [] : combinedMentionCandidates}
             replyingTo={replyingTo}
             uploadsEnabled={uploadsEnabled}
             draftAttachments={draftAttachments}
@@ -522,13 +565,15 @@ export default function ChatWorkspace({
         </div>
       </main>
 
-      <OnlineUsersSidebar
-        open={showUsersDrawer}
-        onClose={closeUsersDrawer}
-        onlineUsers={onlineUsers}
-        socketId={socketId}
-        loadingUsers={loadingUsers}
-      />
+      {!isDirectRoom && (
+        <OnlineUsersSidebar
+          open={showUsersDrawer}
+          onClose={closeUsersDrawer}
+          onlineUsers={onlineUsers}
+          socketId={socketId}
+          loadingUsers={loadingUsers}
+        />
+      )}
 
       {/* Modals */}
       <CreateRoomModal
@@ -536,6 +581,15 @@ export default function ChatWorkspace({
         onClose={() => setCreatingRoom(false)}
         onCreateRoom={onCreateRoom}
       />
+
+      {onSearchUsers && onStartDm && (
+        <NewDmModal
+          open={startingDm}
+          onClose={() => setStartingDm(false)}
+          onSearchUsers={onSearchUsers}
+          onStartDm={onStartDm}
+        />
+      )}
 
       {onEditRoom && (
         <EditRoomModal

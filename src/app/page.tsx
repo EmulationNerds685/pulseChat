@@ -12,6 +12,8 @@ import WorkspaceSkeleton from "@/components/chat/WorkspaceSkeleton";
 import type {
   AvatarMode,
   ChatMessage,
+  DmSummary,
+  DmUserSummary,
   MessageDeletedPayload,
   MessageUpdatedPayload,
   OnlineUser,
@@ -27,6 +29,7 @@ import type {
   ServerConfigPayload,
   TypingUser,
   UnreadUpdatePayload,
+  UserPresencePayload,
 } from "@/types/chat";
 import {
   formatZodError,
@@ -122,6 +125,9 @@ export default function HomePage() {
   const [socketId, setSocketId] = useState<string | undefined>(undefined);
   const [currentRoomId, setCurrentRoomId] = useState("general");
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const [dms, setDms] = useState<DmSummary[]>([]);
+  const dmsRef = useRef<DmSummary[]>([]);
+  dmsRef.current = dms;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [nextHistoryCursor, setNextHistoryCursor] = useState<string | null>(
@@ -192,17 +198,20 @@ export default function HomePage() {
       return;
     }
     if (status === "authenticated") {
+      const activeDm = dms.find((d) => d.id === currentRoomId);
       const room = rooms.find((r) => r.id === currentRoomId);
-      const label = room
-        ? room.isPrivate
-          ? room.name
-          : `#${room.name}`
-        : `#${currentRoomId}`;
+      const label = activeDm
+        ? activeDm.peer.name
+        : room
+          ? room.isPrivate
+            ? room.name
+            : `#${room.name}`
+          : `#${currentRoomId}`;
       const prefix =
         tabHidden && totalUnreadCount > 0 ? `(${totalUnreadCount}) ` : "";
       document.title = `${prefix}${label} · PulseChat`;
     }
-  }, [status, currentRoomId, rooms, tabHidden, totalUnreadCount]);
+  }, [status, currentRoomId, rooms, dms, tabHidden, totalUnreadCount]);
 
   useEffect(() => {
     if (status === "authenticated" && !initializedRoomRef.current) {
@@ -274,6 +283,33 @@ export default function HomePage() {
 
     const onRoomsList = (list: RoomSummary[]) => {
       setRooms(list);
+    };
+
+    const onDmList = (list: DmSummary[]) => {
+      setDms(list);
+    };
+
+    const onDmUpdated = (updated: DmSummary) => {
+      setDms((prev) => {
+        const filtered = prev.filter((d) => d.id !== updated.id);
+        const next = [updated, ...filtered];
+        next.sort((a, b) => {
+          const aMs = new Date(a.lastMessageAt ?? a.createdAt).getTime();
+          const bMs = new Date(b.lastMessageAt ?? b.createdAt).getTime();
+          return bMs - aMs;
+        });
+        return next;
+      });
+    };
+
+    const onUserPresence = (payload: UserPresencePayload) => {
+      setDms((prev) =>
+        prev.map((d) =>
+          d.peer.id === payload.userId
+            ? { ...d, peer: { ...d.peer, online: payload.online } }
+            : d
+        )
+      );
     };
 
     const onRoomCounts = (counts: RoomCounts) => {
@@ -371,11 +407,13 @@ export default function HomePage() {
         });
       }
 
-      // Opt-in browser Notification for mentions when tab is hidden
+      // Opt-in browser Notification for mentions AND every DM message when tab is hidden
+      const isDirectMessage = dmsRef.current.some((d) => d.id === msg.roomId);
+      const isMention = Boolean(msg.mentionedUserIds?.includes(userId));
       if (
         msg.type === "message" &&
         msg.userId !== userId &&
-        msg.mentionedUserIds?.includes(userId) &&
+        (isMention || isDirectMessage) &&
         typeof document !== "undefined" &&
         document.visibilityState !== "visible" &&
         typeof Notification !== "undefined" &&
@@ -389,8 +427,13 @@ export default function HomePage() {
             const body =
               msg.content.length > 120
                 ? `${msg.content.slice(0, 120)}…`
-                : msg.content;
-            new Notification(`${msg.sender} mentioned you`, { body });
+                : msg.content || "Sent an image";
+            new Notification(
+              isDirectMessage
+                ? `${msg.sender}`
+                : `${msg.sender} mentioned you`,
+              { body }
+            );
           }
         } catch {
           // Ignore Notification / storage errors
@@ -521,6 +564,9 @@ export default function HomePage() {
     socket.on("connect_error", onConnectError);
     socket.on("server_config", onServerConfig);
     socket.on("rooms_list", onRoomsList);
+    socket.on("dm_list", onDmList);
+    socket.on("dm_updated", onDmUpdated);
+    socket.on("user_presence", onUserPresence);
     socket.on("room_counts", onRoomCounts);
     socket.on("unread_counts", onUnreadCounts);
     socket.on("unread_update", onUnreadUpdate);
@@ -547,6 +593,9 @@ export default function HomePage() {
       socket.off("connect_error", onConnectError);
       socket.off("server_config", onServerConfig);
       socket.off("rooms_list", onRoomsList);
+      socket.off("dm_list", onDmList);
+      socket.off("dm_updated", onDmUpdated);
+      socket.off("user_presence", onUserPresence);
       socket.off("room_counts", onRoomCounts);
       socket.off("unread_counts", onUnreadCounts);
       socket.off("unread_update", onUnreadUpdate);
@@ -864,6 +913,60 @@ export default function HomePage() {
     []
   );
 
+  const handleSearchUsers = useCallback(
+    (
+      query: string
+    ): Promise<{ ok: boolean; users?: DmUserSummary[]; error?: string }> => {
+      return new Promise((resolve) => {
+        getSocket().emit("search_users", { query }, (res) => {
+          resolve(res ?? { ok: false, error: "Could not search users." });
+        });
+      });
+    },
+    []
+  );
+
+  const handleStartDm = useCallback(
+    (userId: string): Promise<string | null> => {
+      return new Promise((resolve) => {
+        getSocket().emit("start_dm", { userId }, (res) => {
+          if (res?.ok && res.dm) {
+            setDms((prev) => {
+              const filtered = prev.filter((d) => d.id !== res.dm!.id);
+              return [res.dm!, ...filtered];
+            });
+            handleSwitchRoom(res.dm.id);
+            resolve(null);
+          } else {
+            resolve(res?.error || "Cannot start this conversation.");
+          }
+        });
+      });
+    },
+    [handleSwitchRoom]
+  );
+
+  const handleHideDm = useCallback(
+    (roomId: string): Promise<string | null> => {
+      return new Promise((resolve) => {
+        getSocket().emit("hide_dm", { roomId }, (res) => {
+          if (res?.ok) {
+            setDms((prev) => prev.filter((d) => d.id !== roomId));
+            if (currentRoomRef.current === roomId) {
+              handleSwitchRoom("general");
+            }
+            resolve(null);
+          } else {
+            const err = res?.error || "Could not hide conversation.";
+            setNotice(err);
+            resolve(err);
+          }
+        });
+      });
+    },
+    [handleSwitchRoom]
+  );
+
   const handleSearchMembers = useCallback((query: string) => {
     const roomId = currentRoomRef.current;
     getSocket().emit(
@@ -957,6 +1060,7 @@ export default function HomePage() {
       uploadsEnabled={uploadsEnabled}
       currentRoomId={currentRoomId}
       rooms={rooms}
+      dms={dms}
       unreadByRoom={unreadByRoom}
       unreadDividerMessageId={unreadDividerMessageId}
       readStates={readStates}
@@ -974,6 +1078,9 @@ export default function HomePage() {
       onCreateRoom={handleCreateRoom}
       onEditRoom={handleEditRoom}
       onDeleteRoom={handleDeleteRoom}
+      onSearchUsers={handleSearchUsers}
+      onStartDm={handleStartDm}
+      onHideDm={handleHideDm}
       onUpdateProfile={handleUpdateProfile}
       onSendMessage={handleSendMessage}
       onRetryMessage={handleRetryMessage}

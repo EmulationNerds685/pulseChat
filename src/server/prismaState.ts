@@ -1,6 +1,9 @@
 import type { PrismaClient } from "@prisma/client";
 import type {
+  AvatarMode,
   ChatMessage,
+  DmSummary,
+  DmUserSummary,
   OnlineUser,
   ReactionSummary,
   RoomCounts,
@@ -14,7 +17,10 @@ import type {
 import { MAX_DISTINCT_REACTIONS_PER_MESSAGE } from "../types/constants";
 import { InMemoryPresenceStore, type ChatPresenceStore } from "./presence";
 import {
+  buildDmKey,
+  buildDmSlug,
   buildReplyPreview,
+  escapeLikePattern,
   HISTORY_PAGE_SIZE,
   type ChatStateStore,
   type EditMessageResult,
@@ -22,6 +28,7 @@ import {
   type MessageLookupRecord,
   type RoomHistoryPage,
   type SoftDeleteMessageResult,
+  type StartDmResult,
   type StoredAttachmentRecord,
   type ToggleReactionResult,
   type ValidateAttachmentsResult,
@@ -66,6 +73,7 @@ export class PrismaChatStateStore implements ChatStateStore {
         name: true,
         description: true,
         isPrivate: true,
+        isDirect: true,
         ownerId: true,
       },
     });
@@ -75,6 +83,7 @@ export class PrismaChatStateStore implements ChatStateStore {
       name: room.name,
       description: room.description,
       isPrivate: room.isPrivate,
+      isDirect: room.isDirect,
       ownerId: room.ownerId,
     };
   }
@@ -165,9 +174,9 @@ export class PrismaChatStateStore implements ChatStateStore {
   ): Promise<void> {
     const room = await this.prisma.room.findUnique({
       where: { slug: roomId },
-      select: { id: true },
+      select: { id: true, isDirect: true },
     });
-    if (!room) return;
+    if (!room || room.isDirect) return;
 
     await this.prisma.membership.upsert({
       where: { userId_roomId: { userId, roomId: room.id } },
@@ -183,9 +192,9 @@ export class PrismaChatStateStore implements ChatStateStore {
   ): Promise<void> {
     const room = await this.prisma.room.findUnique({
       where: { slug: roomId },
-      select: { id: true },
+      select: { id: true, isDirect: true },
     });
-    if (!room) return;
+    if (!room || room.isDirect) return;
 
     await this.prisma.membership.upsert({
       where: { userId_roomId: { userId, roomId: room.id } },
@@ -197,9 +206,16 @@ export class PrismaChatStateStore implements ChatStateStore {
   async canAccessRoom(roomId: string, userId: string): Promise<boolean> {
     const room = await this.prisma.room.findUnique({
       where: { slug: roomId },
-      select: { id: true, isPrivate: true, ownerId: true },
+      select: { id: true, isPrivate: true, isDirect: true, ownerId: true },
     });
     if (!room) return false;
+    if (room.isDirect) {
+      const membership = await this.prisma.membership.findUnique({
+        where: { userId_roomId: { userId, roomId: room.id } },
+        select: { id: true },
+      });
+      return membership !== null;
+    }
     if (!room.isPrivate) return true;
     if (room.ownerId === userId) return true;
 
@@ -305,6 +321,7 @@ export class PrismaChatStateStore implements ChatStateStore {
   async getRoomsForUser(userId: string): Promise<RoomSummary[]> {
     const rooms = await this.prisma.room.findMany({
       where: {
+        isDirect: false,
         OR: [
           { isPrivate: false },
           { ownerId: userId },
@@ -327,6 +344,7 @@ export class PrismaChatStateStore implements ChatStateStore {
         name: room.name,
         description: room.description,
         isPrivate: room.isPrivate,
+        isDirect: false,
         ownerId: room.ownerId,
         userCount: await this.presence.getRoomUserCount(room.slug),
       }))
@@ -335,7 +353,7 @@ export class PrismaChatStateStore implements ChatStateStore {
 
   async getPublicRoomCounts(): Promise<RoomCounts> {
     const rooms = await this.prisma.room.findMany({
-      where: { isPrivate: false },
+      where: { isPrivate: false, isDirect: false },
       select: { slug: true },
     });
 
@@ -1259,6 +1277,7 @@ export class PrismaChatStateStore implements ChatStateStore {
         ON mm."messageId" = m."id"
         AND mm."userId" = ${userId}
       WHERE mem."userId" = ${userId}
+        AND (r."isDirect" = false OR mem."hiddenAt" IS NULL)
       GROUP BY r."slug"
     `;
 
@@ -1336,6 +1355,326 @@ export class PrismaChatStateStore implements ChatStateStore {
       }));
   }
 
+  async startOrOpenDm(
+    requesterId: string,
+    targetUserId: string
+  ): Promise<StartDmResult> {
+    if (requesterId === targetUserId) {
+      return { ok: false, error: "Cannot start this conversation." };
+    }
+
+    const dmKey = buildDmKey(requesterId, targetUserId);
+
+    // 1) Reopening an EXISTING DM is always allowed for its two members
+    const existing = await this.prisma.room.findUnique({
+      where: { dmKey },
+      select: { id: true, slug: true, isDirect: true },
+    });
+    if (existing && existing.isDirect) {
+      const callerMem = await this.prisma.membership.findUnique({
+        where: { userId_roomId: { userId: requesterId, roomId: existing.id } },
+        select: { id: true },
+      });
+      if (!callerMem) {
+        return { ok: false, error: "Cannot start this conversation." };
+      }
+      await this.prisma.membership.update({
+        where: { id: callerMem.id },
+        data: { hiddenAt: null },
+      });
+      const dm = await this.getDmSummaryForUser(existing.slug, requesterId);
+      if (!dm) {
+        return { ok: false, error: "Cannot start this conversation." };
+      }
+      return { ok: true, dm, created: false };
+    }
+
+    // 2) Creating a NEW DM requires target to exist AND share at least one non-direct room
+    const sharedMembership = await this.prisma.membership.findFirst({
+      where: {
+        userId: targetUserId,
+        room: {
+          isDirect: false,
+          memberships: { some: { userId: requesterId } },
+        },
+      },
+      select: { id: true },
+    });
+    if (!sharedMembership) {
+      return { ok: false, error: "Cannot start this conversation." };
+    }
+
+    const slug = buildDmSlug();
+    const now = new Date();
+
+    try {
+      const created = await this.prisma.room.create({
+        data: {
+          slug,
+          name: "",
+          description: "",
+          isPrivate: true,
+          isDirect: true,
+          dmKey,
+          ownerId: null,
+          memberships: {
+            create: [
+              { userId: requesterId, role: "initiator", lastReadAt: now },
+              { userId: targetUserId, role: "member", lastReadAt: now },
+            ],
+          },
+        },
+        select: { slug: true },
+      });
+      const dm = await this.getDmSummaryForUser(created.slug, requesterId);
+      if (!dm) {
+        return { ok: false, error: "Cannot start this conversation." };
+      }
+      return { ok: true, dm, created: true };
+    } catch (err) {
+      // Concurrent start_dm race resolved by unique constraint on Room.dmKey
+      if (isUniqueConstraintError(err)) {
+        const winner = await this.prisma.room.findUnique({
+          where: { dmKey },
+          select: { id: true, slug: true },
+        });
+        if (winner) {
+          await this.prisma.membership.updateMany({
+            where: { roomId: winner.id, userId: requesterId },
+            data: { hiddenAt: null },
+          });
+          const dm = await this.getDmSummaryForUser(winner.slug, requesterId);
+          if (dm) {
+            return { ok: true, dm, created: false };
+          }
+        }
+      }
+      throw err;
+    }
+  }
+
+  async getDmsForUser(userId: string): Promise<DmSummary[]> {
+    const memberships = await this.prisma.membership.findMany({
+      where: {
+        userId,
+        hiddenAt: null,
+        room: { isDirect: true },
+      },
+      select: {
+        role: true,
+        room: {
+          select: {
+            slug: true,
+            createdAt: true,
+            memberships: {
+              select: {
+                userId: true,
+                user: {
+                  select: {
+                    id: true,
+                    name: true,
+                    image: true,
+                    avatarColor: true,
+                    avatarMode: true,
+                  },
+                },
+              },
+            },
+            // Uses (roomId, createdAt DESC) index; never scans full message table
+            messages: {
+              where: { type: "message" },
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              select: { createdAt: true },
+            },
+          },
+        },
+      },
+    });
+
+    const visibleRows = memberships.filter((m) => {
+      const hasMessage = m.room.messages.length > 0;
+      return hasMessage || m.role === "initiator";
+    });
+
+    const peerIds: string[] = [];
+    for (const row of visibleRows) {
+      const peer = row.room.memberships.find((mem) => mem.userId !== userId);
+      if (peer) peerIds.push(peer.userId);
+    }
+
+    // Online presence is visible to DM peers regardless of readReceipts
+    const onlineSet = await this.presence.getOnlineUserIds(peerIds);
+
+    const summaries: DmSummary[] = [];
+    for (const row of visibleRows) {
+      const peerMem = row.room.memberships.find((mem) => mem.userId !== userId);
+      if (!peerMem) continue;
+      summaries.push({
+        id: row.room.slug,
+        peer: {
+          id: peerMem.user.id,
+          name: peerMem.user.name?.trim() || "User",
+          image: peerMem.user.image ?? null,
+          avatarColor: peerMem.user.avatarColor || "#6366f1",
+          avatarMode: peerMem.user.avatarMode ?? "PHOTO",
+          online: onlineSet.has(peerMem.user.id),
+        },
+        lastMessageAt: row.room.messages[0]?.createdAt.toISOString() ?? null,
+        createdAt: row.room.createdAt.toISOString(),
+      });
+    }
+
+    summaries.sort((a, b) => {
+      const aMs = new Date(a.lastMessageAt ?? a.createdAt).getTime();
+      const bMs = new Date(b.lastMessageAt ?? b.createdAt).getTime();
+      return bMs - aMs;
+    });
+
+    return summaries;
+  }
+
+  async getDmSummaryForUser(
+    roomId: string,
+    viewerUserId: string
+  ): Promise<DmSummary | null> {
+    const room = await this.prisma.room.findUnique({
+      where: { slug: roomId },
+      select: {
+        slug: true,
+        isDirect: true,
+        createdAt: true,
+        memberships: {
+          select: {
+            userId: true,
+            user: {
+              select: {
+                id: true,
+                name: true,
+                image: true,
+                avatarColor: true,
+                avatarMode: true,
+              },
+            },
+          },
+        },
+        messages: {
+          where: { type: "message" },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: { createdAt: true },
+        },
+      },
+    });
+    if (!room || !room.isDirect) return null;
+    const isMember = room.memberships.some((m) => m.userId === viewerUserId);
+    if (!isMember) return null;
+    const peerMem = room.memberships.find((m) => m.userId !== viewerUserId);
+    if (!peerMem) return null;
+
+    const online = await this.presence.isUserOnline(peerMem.user.id);
+    return {
+      id: room.slug,
+      peer: {
+        id: peerMem.user.id,
+        name: peerMem.user.name?.trim() || "User",
+        image: peerMem.user.image ?? null,
+        avatarColor: peerMem.user.avatarColor || "#6366f1",
+        avatarMode: peerMem.user.avatarMode ?? "PHOTO",
+        online,
+      },
+      lastMessageAt: room.messages[0]?.createdAt.toISOString() ?? null,
+      createdAt: room.createdAt.toISOString(),
+    };
+  }
+
+  async getDmPeerUserIds(userId: string): Promise<string[]> {
+    const rows = await this.prisma.membership.findMany({
+      where: {
+        userId: { not: userId },
+        room: {
+          isDirect: true,
+          memberships: { some: { userId } },
+        },
+      },
+      select: { userId: true },
+    });
+    return Array.from(new Set(rows.map((r) => r.userId)));
+  }
+
+  async hideDmForUser(roomId: string, userId: string): Promise<boolean> {
+    const room = await this.prisma.room.findUnique({
+      where: { slug: roomId },
+      select: { id: true, isDirect: true },
+    });
+    if (!room || !room.isDirect) return false;
+
+    const updated = await this.prisma.membership.updateMany({
+      where: { roomId: room.id, userId },
+      data: { hiddenAt: new Date() },
+    });
+    return updated.count > 0;
+  }
+
+  async unhideDmParticipants(roomId: string): Promise<void> {
+    const room = await this.prisma.room.findUnique({
+      where: { slug: roomId },
+      select: { id: true, isDirect: true },
+    });
+    if (!room || !room.isDirect) return;
+
+    await this.prisma.membership.updateMany({
+      where: { roomId: room.id, hiddenAt: { not: null } },
+      data: { hiddenAt: null },
+    });
+  }
+
+  async searchUsersForDm(
+    requesterId: string,
+    query: string,
+    limit: number
+  ): Promise<DmUserSummary[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const escaped = escapeLikePattern(trimmed);
+    const pattern = `%${escaped}%`;
+
+    // Shared-room users only (option b); escapes LIKE wildcards; NEVER selects email
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        id: string;
+        name: string | null;
+        image: string | null;
+        avatarColor: string;
+        avatarMode: AvatarMode;
+      }>
+    >`
+      SELECT DISTINCT
+        u."id",
+        u."name",
+        u."image",
+        u."avatarColor",
+        u."avatarMode"
+      FROM "User" u
+      INNER JOIN "Membership" m_peer ON m_peer."userId" = u."id"
+      INNER JOIN "Membership" m_me ON m_me."roomId" = m_peer."roomId" AND m_me."userId" = ${requesterId}
+      INNER JOIN "Room" r ON r."id" = m_peer."roomId" AND r."isDirect" = false
+      WHERE u."id" <> ${requesterId}
+        AND u."name" IS NOT NULL
+        AND u."name" ILIKE ${pattern} ESCAPE '\'
+      ORDER BY u."name" ASC
+      LIMIT ${limit}
+    `;
+
+    return rows.map((u) => ({
+      id: u.id,
+      name: u.name?.trim() || "User",
+      image: u.image ?? null,
+      avatarColor: u.avatarColor || "#6366f1",
+      avatarMode: u.avatarMode ?? "PHOTO",
+    }));
+  }
+
   async setUserLastRoom(userId: string, roomId: string): Promise<void> {
     await this.prisma.user.updateMany({
       where: { id: userId },
@@ -1365,6 +1704,14 @@ export class PrismaChatStateStore implements ChatStateStore {
 
   refreshUserPresence(socketId: string): Promise<void> {
     return this.presence.refreshUserPresence(socketId);
+  }
+
+  getUserSocketCount(userId: string): Promise<number> {
+    return this.presence.getUserSocketCount(userId);
+  }
+
+  isUserOnline(userId: string): Promise<boolean> {
+    return this.presence.isUserOnline(userId);
   }
 
   setTyping(

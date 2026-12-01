@@ -12,6 +12,14 @@ export interface ChatPresenceStore {
   refreshUserPresence(socketId: string): Promise<void>;
   getUsersInRoom(roomId: string): Promise<OnlineUser[]>;
   getRoomUserCount(roomId: string): Promise<number>;
+  /**
+   * Counts live sockets across all instances for a userId.
+   * Note: DM online presence derived from this is visible to DM peers
+   * regardless of the user's `readReceipts` setting.
+   */
+  getUserSocketCount(userId: string): Promise<number>;
+  isUserOnline(userId: string): Promise<boolean>;
+  getOnlineUserIds(userIds: string[]): Promise<Set<string>>;
 
   setTyping(
     roomId: string,
@@ -66,6 +74,29 @@ export class InMemoryPresenceStore implements ChatPresenceStore {
       if (u.roomId === roomId) count += 1;
     }
     return count;
+  }
+
+  async getUserSocketCount(userId: string): Promise<number> {
+    let count = 0;
+    for (const u of this.users.values()) {
+      if (u.userId === userId) count += 1;
+    }
+    return count;
+  }
+
+  async isUserOnline(userId: string): Promise<boolean> {
+    return (await this.getUserSocketCount(userId)) > 0;
+  }
+
+  async getOnlineUserIds(userIds: string[]): Promise<Set<string>> {
+    const unique = new Set(userIds);
+    const online = new Set<string>();
+    for (const u of this.users.values()) {
+      if (unique.has(u.userId)) {
+        online.add(u.userId);
+      }
+    }
+    return online;
   }
 
   async setTyping(
@@ -132,6 +163,10 @@ export class RedisPresenceStore implements ChatPresenceStore {
     return `${this.prefix}:room:${roomId}:sockets`;
   }
 
+  private userSocketsKey(userId: string): string {
+    return `${this.prefix}:user:${userId}:sockets`;
+  }
+
   private typingKey(roomId: string, socketId: string): string {
     return `${this.prefix}:typing:${roomId}:${socketId}`;
   }
@@ -167,6 +202,8 @@ export class RedisPresenceStore implements ChatPresenceStore {
     );
     pipeline.sadd(this.roomSocketsKey(user.roomId), user.id);
     pipeline.expire(this.roomSocketsKey(user.roomId), this.presenceTtl * 2);
+    pipeline.sadd(this.userSocketsKey(user.userId), user.id);
+    pipeline.expire(this.userSocketsKey(user.userId), this.presenceTtl * 2);
     await pipeline.exec();
   }
 
@@ -176,6 +213,7 @@ export class RedisPresenceStore implements ChatPresenceStore {
     pipeline.del(this.socketKey(socketId));
     if (prev) {
       pipeline.srem(this.roomSocketsKey(prev.roomId), socketId);
+      pipeline.srem(this.userSocketsKey(prev.userId), socketId);
     }
     await pipeline.exec();
   }
@@ -189,6 +227,9 @@ export class RedisPresenceStore implements ChatPresenceStore {
       pipeline.expire(this.socketKey(socketId), this.presenceTtl);
       if (user.roomId) {
         pipeline.expire(this.roomSocketsKey(user.roomId), this.presenceTtl * 2);
+      }
+      if (user.userId) {
+        pipeline.expire(this.userSocketsKey(user.userId), this.presenceTtl * 2);
       }
       await pipeline.exec();
     } catch {
@@ -241,6 +282,47 @@ export class RedisPresenceStore implements ChatPresenceStore {
   async getRoomUserCount(roomId: string): Promise<number> {
     const users = await this.getUsersInRoom(roomId);
     return users.length;
+  }
+
+  async getUserSocketCount(userId: string): Promise<number> {
+    const socketIds = await this.redis.smembers(this.userSocketsKey(userId));
+    if (socketIds.length === 0) return 0;
+
+    const keys = socketIds.map((id) => this.socketKey(id));
+    const values = await this.redis.mget(...keys);
+
+    let liveCount = 0;
+    const staleIds: string[] = [];
+
+    for (let i = 0; i < socketIds.length; i++) {
+      if (values[i]) {
+        liveCount += 1;
+      } else {
+        staleIds.push(socketIds[i]);
+      }
+    }
+
+    if (staleIds.length > 0) {
+      await this.redis.srem(this.userSocketsKey(userId), ...staleIds);
+    }
+
+    return liveCount;
+  }
+
+  async isUserOnline(userId: string): Promise<boolean> {
+    return (await this.getUserSocketCount(userId)) > 0;
+  }
+
+  async getOnlineUserIds(userIds: string[]): Promise<Set<string>> {
+    const unique = Array.from(new Set(userIds));
+    const results = await Promise.all(
+      unique.map(async (id) => [id, await this.isUserOnline(id)] as const)
+    );
+    const online = new Set<string>();
+    for (const [id, isOnline] of results) {
+      if (isOnline) online.add(id);
+    }
+    return online;
   }
 
   async setTyping(

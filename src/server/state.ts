@@ -1,6 +1,9 @@
+import { randomBytes } from "node:crypto";
 import type {
   AuthenticatedUser,
   ChatMessage,
+  DmSummary,
+  DmUserSummary,
   MessageReplyPreview,
   OnlineUser,
   ReactionSummary,
@@ -36,12 +39,30 @@ export function buildReplyPreview(target: {
   };
 }
 
+export function buildDmKey(userIdA: string, userIdB: string): string {
+  return [userIdA, userIdB].sort().join(":");
+}
+
+export function buildDmSlug(): string {
+  return `dm-${randomBytes(8).toString("hex")}`;
+}
+
+/**
+ * Escapes SQL LIKE/ILIKE wildcards (%, _, \) so user search queries match literally.
+ */
+export function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 export interface RoomRecord {
   id: string;
   name: string;
   description: string;
   isPrivate: boolean;
+  isDirect?: boolean;
+  dmKey?: string | null;
   ownerId: string | null;
+  createdAt?: string;
   messages: ChatMessage[];
 }
 
@@ -99,6 +120,10 @@ export interface StoredAttachmentRecord {
 
 export type ValidateAttachmentsResult =
   | { ok: true; attachments: StoredAttachmentRecord[] }
+  | { ok: false; error: string };
+
+export type StartDmResult =
+  | { ok: true; dm: DmSummary; created: boolean }
   | { ok: false; error: string };
 
 export type ToggleReactionResult =
@@ -217,6 +242,25 @@ export interface ChatStateStore {
     requesterReadReceipts: boolean
   ): Promise<RoomReadState[]>;
 
+  // Direct Messages (1:1)
+  startOrOpenDm(
+    requesterId: string,
+    targetUserId: string
+  ): Promise<StartDmResult>;
+  getDmsForUser(userId: string): Promise<DmSummary[]>;
+  getDmSummaryForUser(
+    roomId: string,
+    viewerUserId: string
+  ): Promise<DmSummary | null>;
+  getDmPeerUserIds(userId: string): Promise<string[]>;
+  hideDmForUser(roomId: string, userId: string): Promise<boolean>;
+  unhideDmParticipants(roomId: string): Promise<void>;
+  searchUsersForDm(
+    requesterId: string,
+    query: string,
+    limit: number
+  ): Promise<DmUserSummary[]>;
+
   setUserLastRoom(userId: string, roomId: string): Promise<void>;
   getUserLastRoom(userId: string): Promise<string | null>;
 
@@ -225,6 +269,8 @@ export interface ChatStateStore {
   deleteUser(socketId: string): Promise<void>;
   refreshUserPresence(socketId: string): Promise<void>;
   getUsersInRoom(roomId: string): Promise<OnlineUser[]>;
+  getUserSocketCount(userId: string): Promise<number>;
+  isUserOnline(userId: string): Promise<boolean>;
 
   setTyping(
     roomId: string,
@@ -268,6 +314,7 @@ interface InMemoryMembership {
   role: string;
   lastReadAt: Date;
   lastReadMessageId: string | null;
+  hiddenAt: Date | null;
 }
 
 export class InMemoryChatStateStore implements ChatStateStore {
@@ -318,6 +365,7 @@ export class InMemoryChatStateStore implements ChatStateStore {
       name: room.name,
       description: room.description,
       isPrivate: room.isPrivate,
+      isDirect: Boolean(room.isDirect),
       ownerId: room.ownerId,
     };
   }
@@ -384,6 +432,8 @@ export class InMemoryChatStateStore implements ChatStateStore {
     userId: string,
     role = "member"
   ): Promise<void> {
+    const room = this.rooms.get(roomId);
+    if (room?.isDirect) return;
     let map = this.memberships.get(roomId);
     if (!map) {
       map = new Map<string, InMemoryMembership>();
@@ -397,6 +447,7 @@ export class InMemoryChatStateStore implements ChatStateStore {
         role,
         lastReadAt: new Date(),
         lastReadMessageId: null,
+        hiddenAt: null,
       });
     }
   }
@@ -406,6 +457,8 @@ export class InMemoryChatStateStore implements ChatStateStore {
     userId: string,
     role = "member"
   ): Promise<void> {
+    const room = this.rooms.get(roomId);
+    if (room?.isDirect) return;
     let map = this.memberships.get(roomId);
     if (!map) {
       map = new Map<string, InMemoryMembership>();
@@ -416,6 +469,7 @@ export class InMemoryChatStateStore implements ChatStateStore {
         role,
         lastReadAt: new Date(),
         lastReadMessageId: null,
+        hiddenAt: null,
       });
     }
   }
@@ -423,6 +477,9 @@ export class InMemoryChatStateStore implements ChatStateStore {
   async canAccessRoom(roomId: string, userId: string): Promise<boolean> {
     const room = this.rooms.get(roomId);
     if (!room) return false;
+    if (room.isDirect) {
+      return this.memberships.get(roomId)?.has(userId) ?? false;
+    }
     if (!room.isPrivate) return true;
     if (room.ownerId === userId) return true;
     return this.memberships.get(roomId)?.has(userId) ?? false;
@@ -478,12 +535,14 @@ export class InMemoryChatStateStore implements ChatStateStore {
   async getRoomsForUser(userId: string): Promise<RoomSummary[]> {
     const summary: RoomSummary[] = [];
     for (const room of this.rooms.values()) {
+      if (room.isDirect) continue;
       if (await this.canAccessRoom(room.id, userId)) {
         summary.push({
           id: room.id,
           name: room.name,
           description: room.description,
           isPrivate: room.isPrivate,
+          isDirect: false,
           ownerId: room.ownerId,
           userCount: await this.presence.getRoomUserCount(room.id),
         });
@@ -495,7 +554,7 @@ export class InMemoryChatStateStore implements ChatStateStore {
   async getPublicRoomCounts(): Promise<RoomCounts> {
     const counts: RoomCounts = {};
     for (const room of this.rooms.values()) {
-      if (!room.isPrivate) {
+      if (!room.isPrivate && !room.isDirect) {
         counts[room.id] = await this.presence.getRoomUserCount(room.id);
       }
     }
@@ -1024,6 +1083,7 @@ export class InMemoryChatStateStore implements ChatStateStore {
       if (!membership) continue;
       const room = this.rooms.get(roomId);
       if (!room) continue;
+      if (room.isDirect && membership.hiddenAt !== null) continue;
 
       let startIdx = 0;
       if (membership.lastReadMessageId) {
@@ -1098,6 +1158,218 @@ export class InMemoryChatStateStore implements ChatStateStore {
     return states;
   }
 
+  private sharesNonDirectRoom(userIdA: string, userIdB: string): boolean {
+    for (const [roomId, map] of this.memberships.entries()) {
+      const room = this.rooms.get(roomId);
+      if (!room || room.isDirect) continue;
+      if (map.has(userIdA) && map.has(userIdB)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async buildDmSummary(
+    room: RoomRecord,
+    viewerUserId: string
+  ): Promise<DmSummary | null> {
+    const map = this.memberships.get(room.id);
+    if (!map || !map.has(viewerUserId)) return null;
+    const peerId = Array.from(map.keys()).find((id) => id !== viewerUserId);
+    if (!peerId) return null;
+
+    const peerProfile = this.userProfiles.get(peerId);
+    const online = await this.presence.isUserOnline(peerId);
+    let lastMessageAt: string | null = null;
+    for (let i = room.messages.length - 1; i >= 0; i--) {
+      if (room.messages[i].type === "message") {
+        lastMessageAt = room.messages[i].timestamp;
+        break;
+      }
+    }
+
+    return {
+      id: room.id,
+      peer: {
+        id: peerId,
+        name: peerProfile?.username?.trim() || "User",
+        image: peerProfile?.image ?? null,
+        avatarColor: peerProfile?.avatarColor || "#6366f1",
+        avatarMode: peerProfile?.avatarMode ?? "PHOTO",
+        online,
+      },
+      lastMessageAt,
+      createdAt: room.createdAt ?? new Date().toISOString(),
+    };
+  }
+
+  async startOrOpenDm(
+    requesterId: string,
+    targetUserId: string
+  ): Promise<StartDmResult> {
+    if (requesterId === targetUserId) {
+      return { ok: false, error: "Cannot start this conversation." };
+    }
+
+    const dmKey = buildDmKey(requesterId, targetUserId);
+    for (const room of this.rooms.values()) {
+      if (room.isDirect && room.dmKey === dmKey) {
+        const map = this.memberships.get(room.id);
+        const callerMem = map?.get(requesterId);
+        if (callerMem) {
+          callerMem.hiddenAt = null;
+        }
+        const dm = await this.buildDmSummary(room, requesterId);
+        if (!dm) {
+          return { ok: false, error: "Cannot start this conversation." };
+        }
+        return { ok: true, dm, created: false };
+      }
+    }
+
+    // Creating a NEW DM requires target to exist AND share at least one non-direct room
+    if (
+      !this.userProfiles.has(targetUserId) ||
+      !this.sharesNonDirectRoom(requesterId, targetUserId)
+    ) {
+      return { ok: false, error: "Cannot start this conversation." };
+    }
+
+    const slug = buildDmSlug();
+    const now = new Date();
+    const room: RoomRecord = {
+      id: slug,
+      name: "",
+      description: "",
+      isPrivate: true,
+      isDirect: true,
+      dmKey,
+      ownerId: null,
+      createdAt: now.toISOString(),
+      messages: [],
+    };
+    this.rooms.set(slug, room);
+    const map = new Map<string, InMemoryMembership>();
+    map.set(requesterId, {
+      role: "initiator",
+      lastReadAt: now,
+      lastReadMessageId: null,
+      hiddenAt: null,
+    });
+    map.set(targetUserId, {
+      role: "member",
+      lastReadAt: now,
+      lastReadMessageId: null,
+      hiddenAt: null,
+    });
+    this.memberships.set(slug, map);
+
+    const dm = await this.buildDmSummary(room, requesterId);
+    if (!dm) {
+      return { ok: false, error: "Cannot start this conversation." };
+    }
+    return { ok: true, dm, created: true };
+  }
+
+  async getDmsForUser(userId: string): Promise<DmSummary[]> {
+    const results: DmSummary[] = [];
+    for (const room of this.rooms.values()) {
+      if (!room.isDirect) continue;
+      const map = this.memberships.get(room.id);
+      const mem = map?.get(userId);
+      if (!mem || mem.hiddenAt !== null) continue;
+      const hasMessage = room.messages.some((m) => m.type === "message");
+      // Empty DMs (0 messages) are visible ONLY to the initiator
+      if (!hasMessage && mem.role !== "initiator") continue;
+      const summary = await this.buildDmSummary(room, userId);
+      if (summary) results.push(summary);
+    }
+    results.sort((a, b) => {
+      const aTime = new Date(a.lastMessageAt ?? a.createdAt).getTime();
+      const bTime = new Date(b.lastMessageAt ?? b.createdAt).getTime();
+      return bTime - aTime;
+    });
+    return results;
+  }
+
+  async getDmSummaryForUser(
+    roomId: string,
+    viewerUserId: string
+  ): Promise<DmSummary | null> {
+    const room = this.rooms.get(roomId);
+    if (!room || !room.isDirect) return null;
+    return this.buildDmSummary(room, viewerUserId);
+  }
+
+  async getDmPeerUserIds(userId: string): Promise<string[]> {
+    const peers = new Set<string>();
+    for (const room of this.rooms.values()) {
+      if (!room.isDirect) continue;
+      const map = this.memberships.get(room.id);
+      if (!map || !map.has(userId)) continue;
+      for (const memberId of map.keys()) {
+        if (memberId !== userId) peers.add(memberId);
+      }
+    }
+    return Array.from(peers);
+  }
+
+  async hideDmForUser(roomId: string, userId: string): Promise<boolean> {
+    const room = this.rooms.get(roomId);
+    if (!room || !room.isDirect) return false;
+    const mem = this.memberships.get(roomId)?.get(userId);
+    if (!mem) return false;
+    mem.hiddenAt = new Date();
+    return true;
+  }
+
+  async unhideDmParticipants(roomId: string): Promise<void> {
+    const room = this.rooms.get(roomId);
+    if (!room || !room.isDirect) return;
+    const map = this.memberships.get(roomId);
+    if (!map) return;
+    for (const mem of map.values()) {
+      mem.hiddenAt = null;
+    }
+  }
+
+  async searchUsersForDm(
+    requesterId: string,
+    query: string,
+    limit: number
+  ): Promise<DmUserSummary[]> {
+    const normalized = query.trim().toLowerCase();
+    if (!normalized) return [];
+
+    // Shared-room users only (option b)
+    const sharedUserIds = new Set<string>();
+    for (const [roomId, map] of this.memberships.entries()) {
+      const room = this.rooms.get(roomId);
+      if (!room || room.isDirect) continue;
+      if (!map.has(requesterId)) continue;
+      for (const memberId of map.keys()) {
+        if (memberId !== requesterId) sharedUserIds.add(memberId);
+      }
+    }
+
+    const matches: DmUserSummary[] = [];
+    for (const uid of sharedUserIds) {
+      const profile = this.userProfiles.get(uid);
+      if (!profile) continue;
+      if (!profile.username.toLowerCase().includes(normalized)) continue;
+      matches.push({
+        id: profile.id,
+        name: profile.username,
+        image: profile.image ?? null,
+        avatarColor: profile.avatarColor,
+        avatarMode: profile.avatarMode ?? "PHOTO",
+      });
+    }
+
+    matches.sort((a, b) => a.name.localeCompare(b.name));
+    return matches.slice(0, limit);
+  }
+
   async setUserLastRoom(userId: string, roomId: string): Promise<void> {
     this.lastRoomByUser.set(userId, roomId);
   }
@@ -1120,6 +1392,14 @@ export class InMemoryChatStateStore implements ChatStateStore {
 
   refreshUserPresence(socketId: string): Promise<void> {
     return this.presence.refreshUserPresence(socketId);
+  }
+
+  getUserSocketCount(userId: string): Promise<number> {
+    return this.presence.getUserSocketCount(userId);
+  }
+
+  isUserOnline(userId: string): Promise<boolean> {
+    return this.presence.isUserOnline(userId);
   }
 
   setTyping(

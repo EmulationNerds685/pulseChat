@@ -6,13 +6,16 @@ import type {
   deleteRoomSchema,
   editMessageSchema,
   editRoomSchema,
+  hideDmSchema,
   joinRoomSchema,
   loadMoreHistorySchema,
   markAllReadSchema,
   markReadSchema,
   requestUploadSchema,
   roomMembersSchema,
+  searchUsersSchema,
   sendMessageSchema,
+  startDmSchema,
   toggleReactionSchema,
   updateProfileSchema,
 } from "./schemas";
@@ -86,8 +89,33 @@ export interface RoomSummary {
   name: string;
   description: string;
   isPrivate: boolean;
+  isDirect?: boolean;
   ownerId: string | null;
   userCount: number;
+}
+
+export interface DmUserSummary {
+  id: string;
+  name: string;
+  image: string | null;
+  avatarColor: string;
+  avatarMode: AvatarMode;
+}
+
+export interface DmPeerSummary extends DmUserSummary {
+  online: boolean;
+}
+
+export interface DmSummary {
+  id: string;
+  peer: DmPeerSummary;
+  lastMessageAt: string | null;
+  createdAt: string;
+}
+
+export interface UserPresencePayload {
+  userId: string;
+  online: boolean;
 }
 
 export interface OnlineUser {
@@ -325,6 +353,29 @@ export interface ConfirmUploadAck {
   error?: string;
 }
 
+export type StartDmPayload = z.input<typeof startDmSchema>;
+
+export interface StartDmAck {
+  ok: boolean;
+  dm?: DmSummary;
+  error?: string;
+}
+
+export type SearchUsersPayload = z.input<typeof searchUsersSchema>;
+
+export interface SearchUsersAck {
+  ok: boolean;
+  users?: DmUserSummary[];
+  error?: string;
+}
+
+export type HideDmPayload = z.input<typeof hideDmSchema>;
+
+export interface HideDmAck {
+  ok: boolean;
+  error?: string;
+}
+
 export type UpdateProfilePayload = z.input<typeof updateProfileSchema>;
 
 export type RateLimitedEvent =
@@ -334,6 +385,9 @@ export type RateLimitedEvent =
   | "toggle_reaction"
   | "request_upload"
   | "confirm_upload"
+  | "start_dm"
+  | "search_users"
+  | "hide_dm"
   | "create_room"
   | "edit_room"
   | "delete_room"
@@ -353,6 +407,9 @@ export interface RateLimitedPayload {
 export interface ServerToClientEvents {
   server_config: (payload: ServerConfigPayload) => void;
   rooms_list: (rooms: RoomSummary[]) => void;
+  dm_list: (dms: DmSummary[]) => void;
+  dm_updated: (dm: DmSummary) => void;
+  user_presence: (payload: UserPresencePayload) => void;
   room_counts: (counts: RoomCounts) => void;
   room_history: (payload: RoomHistoryPayload) => void;
   new_message: (message: ChatMessage) => void;
@@ -408,6 +465,18 @@ export interface ClientToServerEvents {
   confirm_upload: (
     payload: ConfirmUploadPayload,
     ack?: (res: ConfirmUploadAck) => void
+  ) => void;
+  start_dm: (
+    payload: StartDmPayload,
+    ack?: (res: StartDmAck) => void
+  ) => void;
+  search_users: (
+    payload: SearchUsersPayload,
+    ack?: (res: SearchUsersAck) => void
+  ) => void;
+  hide_dm: (
+    payload: HideDmPayload,
+    ack?: (res: HideDmAck) => void
   ) => void;
   load_more_history: (
     payload: LoadMoreHistoryPayload,

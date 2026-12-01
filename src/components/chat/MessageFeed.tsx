@@ -31,6 +31,7 @@ export interface MessageFeedProps {
   socketId: string | undefined;
   roomName: string;
   isPrivate: boolean;
+  isDirect?: boolean;
   hasMoreHistory: boolean;
   loadingMoreHistory: boolean;
   loadingHistory?: boolean;
@@ -63,6 +64,7 @@ export default function MessageFeed({
   socketId,
   roomName,
   isPrivate,
+  isDirect = false,
   hasMoreHistory,
   loadingMoreHistory,
   loadingHistory = false,
@@ -192,7 +194,11 @@ export default function MessageFeed({
         )}
 
         {messages.length === 0 ? (
-          <EmptyRoomState roomName={roomName} isPrivate={isPrivate} />
+          <EmptyRoomState
+            roomName={roomName}
+            isPrivate={isPrivate}
+            isDirect={isDirect}
+          />
         ) : (
           <div className="flex flex-col">
             {entries.map((entry) => {

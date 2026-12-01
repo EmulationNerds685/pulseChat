@@ -13,6 +13,7 @@ import type {
 } from "../types/chat";
 import {
   DAILY_UPLOAD_QUOTA_BYTES,
+  DM_SEARCH_LIMIT,
   MARK_READ_THROTTLE_MS,
   MAX_ROOM_MEMBERS_QUERY_LIMIT,
   PRESENCE_HEARTBEAT_INTERVAL_MS,
@@ -26,13 +27,16 @@ import {
   editMessageSchema,
   editRoomSchema,
   formatZodError,
+  hideDmSchema,
   joinRoomSchema,
   loadMoreHistorySchema,
   markAllReadSchema,
   markReadSchema,
   requestUploadSchema,
   roomMembersSchema,
+  searchUsersSchema,
   sendMessageSchema,
+  startDmSchema,
   toggleReactionSchema,
   typingEventSchema,
 } from "../types/schemas";
@@ -170,6 +174,21 @@ export function attachChatSocketServer(
   ): Promise<void> {
     if (await store.clearTyping(roomId, socketId)) {
       io.to(roomId).emit("typing_update", await store.getTypingUsers(roomId));
+    }
+  }
+
+  /**
+   * Notifies a user's DM peers when their shared-store online state transitions
+   * 0 -> 1 or 1 -> 0 across all instances.
+   * Note: Online presence is visible to DM peers regardless of `readReceipts`.
+   */
+  async function notifyDmPeersPresence(
+    userId: string,
+    online: boolean
+  ): Promise<void> {
+    const peerIds = await store.getDmPeerUserIds(userId);
+    for (const peerId of peerIds) {
+      io.to(userRoomName(peerId)).emit("user_presence", { userId, online });
     }
   }
 
@@ -314,14 +333,19 @@ export function attachChatSocketServer(
 
     void Promise.all([
       store.getRoomsForUser(authUser.id),
+      store.getDmsForUser(authUser.id),
       store.getUnreadCountsForUser(authUser.id),
     ])
-      .then(([summary, unreadCounts]) => {
+      .then(([summary, dms, unreadCounts]) => {
         socket.emit("rooms_list", summary);
+        socket.emit("dm_list", dms);
         socket.emit("unread_counts", unreadCounts);
       })
       .catch((err) => {
-        console.error("> Failed to load initial rooms/unreads on connect:", err);
+        console.error(
+          "> Failed to load initial rooms/dms/unreads on connect:",
+          err
+        );
       });
 
     socket.on("join_room", async (rawPayload, ack) => {
@@ -350,21 +374,25 @@ export function attachChatSocketServer(
         }
 
         const prev = await store.getUser(socket.id);
+        const prevRoomMeta = prev ? await store.getRoomMeta(prev.roomId) : null;
         if (prev && prev.roomId !== targetRoomId) {
           socket.leave(prev.roomId);
           await clearTypingAndBroadcast(prev.roomId, socket.id);
 
-          const leaveMsg = await store.pushMessage(prev.roomId, {
-            id: makeMessageId(),
-            type: "system",
-            sender: "System",
-            content: `${prev.username} left #${prev.roomId}`,
-            roomId: prev.roomId,
-            timestamp: new Date().toISOString(),
-          });
-          io.to(prev.roomId).emit("new_message", leaveMsg);
+          if (!prevRoomMeta?.isDirect) {
+            const leaveMsg = await store.pushMessage(prev.roomId, {
+              id: makeMessageId(),
+              type: "system",
+              sender: "System",
+              content: `${prev.username} left #${prev.roomId}`,
+              roomId: prev.roomId,
+              timestamp: new Date().toISOString(),
+            });
+            io.to(prev.roomId).emit("new_message", leaveMsg);
+          }
         }
 
+        const prevSocketCount = await store.getUserSocketCount(authUser.id);
         const isRoomChange = !prev || prev.roomId !== targetRoomId;
         const userRecord: UserRecord = {
           id: socket.id,
@@ -378,11 +406,17 @@ export function attachChatSocketServer(
         await store.setUser(userRecord);
         socket.join(targetRoomId);
 
-        // Upsert Membership row for public rooms too so read state & unreads work everywhere
-        await store.ensureMembership(targetRoomId, authUser.id, "member");
+        if (prevSocketCount === 0) {
+          await notifyDmPeersPresence(authUser.id, true);
+        }
+
+        // Upsert Membership row for non-direct rooms so read state & unreads work everywhere
+        if (!roomMeta.isDirect) {
+          await store.ensureMembership(targetRoomId, authUser.id, "member");
+        }
         await store.setUserLastRoom(authUser.id, targetRoomId);
 
-        if (prev && prev.roomId !== targetRoomId) {
+        if (prev && prev.roomId !== targetRoomId && !prevRoomMeta?.isDirect) {
           io.to(prev.roomId).emit(
             "room_users",
             await store.getUsersInRoom(prev.roomId)
@@ -411,7 +445,7 @@ export function attachChatSocketServer(
           readStates,
         });
 
-        if (isRoomChange) {
+        if (isRoomChange && !roomMeta.isDirect) {
           const joinMsg = await store.pushMessage(targetRoomId, {
             id: makeMessageId(),
             type: "system",
@@ -423,11 +457,17 @@ export function attachChatSocketServer(
           io.to(targetRoomId).emit("new_message", joinMsg);
         }
 
-        io.to(targetRoomId).emit(
-          "room_users",
-          await store.getUsersInRoom(targetRoomId)
-        );
-        scheduleRoomCountsBroadcast();
+        if (!roomMeta.isDirect) {
+          io.to(targetRoomId).emit(
+            "room_users",
+            await store.getUsersInRoom(targetRoomId)
+          );
+        } else {
+          socket.emit("room_users", []);
+        }
+        if (!roomMeta.isDirect || (prev && !prevRoomMeta?.isDirect)) {
+          scheduleRoomCountsBroadcast();
+        }
 
         socket.emit("typing_update", await store.getTypingUsers(targetRoomId));
 
@@ -496,7 +536,7 @@ export function attachChatSocketServer(
           ack?.({ ok: false, error: "Room does not exist." });
           return;
         }
-        if (!roomMeta.ownerId || roomMeta.ownerId !== authUser.id) {
+        if (roomMeta.isDirect || !roomMeta.ownerId || roomMeta.ownerId !== authUser.id) {
           ack?.({
             ok: false,
             error: "Forbidden: only the room owner can edit this room.",
@@ -538,7 +578,7 @@ export function attachChatSocketServer(
           ack?.({ ok: false, error: "Room does not exist." });
           return;
         }
-        if (!roomMeta.ownerId || roomMeta.ownerId !== authUser.id) {
+        if (roomMeta.isDirect || !roomMeta.ownerId || roomMeta.ownerId !== authUser.id) {
           ack?.({
             ok: false,
             error: "Forbidden: only the room owner can delete this room.",
@@ -637,10 +677,13 @@ export function attachChatSocketServer(
           }));
         }
 
-        // Validate mentionedUserIds against room access; drop invalid ones silently
-        const uniqueMentionIds = Array.from(
-          new Set(parsed.data.mentionedUserIds ?? [])
-        );
+        const roomMeta = await store.getRoomMeta(user.roomId);
+        const isDirectRoom = Boolean(roomMeta?.isDirect);
+
+        // Validate mentionedUserIds against room access; disabled in DMs
+        const uniqueMentionIds = isDirectRoom
+          ? []
+          : Array.from(new Set(parsed.data.mentionedUserIds ?? []));
         const validMentionIds: string[] = [];
         for (const mentionedId of uniqueMentionIds) {
           if (await store.canAccessRoom(user.roomId, mentionedId)) {
@@ -690,6 +733,22 @@ export function attachChatSocketServer(
             store.getRoomMemberUserIds(user.roomId),
             store.getUsersInRoom(user.roomId),
           ]);
+
+          if (isDirectRoom) {
+            await store.unhideDmParticipants(user.roomId);
+            await Promise.all(
+              memberIds.map(async (memberId) => {
+                const summary = await store.getDmSummaryForUser(
+                  user.roomId,
+                  memberId
+                );
+                if (summary) {
+                  io.to(userRoomName(memberId)).emit("dm_updated", summary);
+                }
+              })
+            );
+          }
+
           const activeUserIds = new Set(activeUsers.map((u) => u.userId));
           const mentionSet = new Set(validMentionIds);
 
@@ -736,7 +795,10 @@ export function attachChatSocketServer(
           return;
         }
 
-        const uniqueMentionIds = Array.from(new Set(mentionedUserIds ?? []));
+        const targetRoomMeta = await store.getRoomMeta(target.roomId);
+        const uniqueMentionIds = targetRoomMeta?.isDirect
+          ? []
+          : Array.from(new Set(mentionedUserIds ?? []));
         const validMentionIds: string[] = [];
         for (const mentionedId of uniqueMentionIds) {
           if (await store.canAccessRoom(target.roomId, mentionedId)) {
@@ -1028,9 +1090,7 @@ export function attachChatSocketServer(
           return;
         }
 
-        ack?.({
-          ok: true,
-          attachment: {
+        ack?.({ ok: true, attachment: {
             id: ready.id,
             url: `/api/attachments/${ready.id}`,
             fileName: ready.fileName,
@@ -1038,10 +1098,93 @@ export function attachChatSocketServer(
             height: ready.height,
             mime: ready.mime,
             size: ready.size,
-          },
-        });
+          } });
       } catch (err) {
         console.error("> Error in confirm_upload:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("start_dm", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "start_dm", ack))) return;
+
+        const parsed = startDmSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const result = await store.startOrOpenDm(
+          authUser.id,
+          parsed.data.userId
+        );
+        if (!result.ok) {
+          ack?.({ ok: false, error: result.error });
+          return;
+        }
+
+        // Sync caller's own tabs; recipient only sees it once the first message is sent
+        io.to(userRoomName(authUser.id)).emit("dm_updated", result.dm);
+        ack?.({ ok: true, dm: result.dm });
+      } catch (err) {
+        console.error("> Error in start_dm:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("search_users", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "search_users", ack))) return;
+
+        const parsed = searchUsersSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const users = await store.searchUsersForDm(
+          authUser.id,
+          parsed.data.query,
+          DM_SEARCH_LIMIT
+        );
+        ack?.({ ok: true, users });
+      } catch (err) {
+        console.error("> Error in search_users:", err);
+        ack?.({ ok: false, error: "Internal server error." });
+      }
+    });
+
+    socket.on("hide_dm", async (rawPayload, ack) => {
+      try {
+        if (!(await enforceRateLimit(socket, "hide_dm", ack))) return;
+
+        const parsed = hideDmSchema.safeParse(rawPayload);
+        if (!parsed.success) {
+          ack?.({ ok: false, error: formatZodError(parsed.error) });
+          return;
+        }
+
+        const { roomId } = parsed.data;
+        if (!(await store.canAccessRoom(roomId, authUser.id))) {
+          ack?.({
+            ok: false,
+            error: "Forbidden: you do not have access to this conversation.",
+          });
+          return;
+        }
+
+        const hidden = await store.hideDmForUser(roomId, authUser.id);
+        if (!hidden) {
+          ack?.({ ok: false, error: "Conversation not found." });
+          return;
+        }
+
+        const updatedList = await store.getDmsForUser(authUser.id);
+        io.to(userRoomName(authUser.id)).emit("dm_list", updatedList);
+        ack?.({ ok: true });
+      } catch (err) {
+        console.error("> Error in hide_dm:", err);
         ack?.({ ok: false, error: "Internal server error." });
       }
     });
@@ -1281,23 +1424,31 @@ export function attachChatSocketServer(
       try {
         const user = await store.getUser(socket.id);
         if (!user) return;
+        const roomMeta = await store.getRoomMeta(user.roomId);
         await store.deleteUser(socket.id);
         await clearTypingAndBroadcast(user.roomId, socket.id);
 
-        const leaveMsg = await store.pushMessage(user.roomId, {
-          id: makeMessageId(),
-          type: "system",
-          sender: "System",
-          content: `${user.username} left the chat`,
-          roomId: user.roomId,
-          timestamp: new Date().toISOString(),
-        });
-        io.to(user.roomId).emit("new_message", leaveMsg);
-        io.to(user.roomId).emit(
-          "room_users",
-          await store.getUsersInRoom(user.roomId)
-        );
-        scheduleRoomCountsBroadcast();
+        const remainingSockets = await store.getUserSocketCount(authUser.id);
+        if (remainingSockets === 0) {
+          await notifyDmPeersPresence(authUser.id, false);
+        }
+
+        if (!roomMeta?.isDirect) {
+          const leaveMsg = await store.pushMessage(user.roomId, {
+            id: makeMessageId(),
+            type: "system",
+            sender: "System",
+            content: `${user.username} left the chat`,
+            roomId: user.roomId,
+            timestamp: new Date().toISOString(),
+          });
+          io.to(user.roomId).emit("new_message", leaveMsg);
+          io.to(user.roomId).emit(
+            "room_users",
+            await store.getUsersInRoom(user.roomId)
+          );
+          scheduleRoomCountsBroadcast();
+        }
       } catch (err) {
         console.error("> Error during socket disconnect cleanup:", err);
       }

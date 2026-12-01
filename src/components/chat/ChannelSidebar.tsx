@@ -2,7 +2,13 @@
 
 import { CheckCheck, MessageSquare, Plus, X } from "lucide-react";
 import { Drawer, IconButton } from "@/components/ui";
-import type { AvatarMode, RoomSummary, RoomUnreadCount } from "@/types/chat";
+import type {
+  AvatarMode,
+  DmSummary,
+  RoomSummary,
+  RoomUnreadCount,
+} from "@/types/chat";
+import DmList from "./DmList";
 import RoomList from "./RoomList";
 import UserFooter from "./UserFooter";
 
@@ -10,10 +16,12 @@ interface ChannelSidebarProps {
   open: boolean;
   onClose: () => void;
   rooms: RoomSummary[];
+  dms?: DmSummary[];
   currentRoomId: string;
   unreadByRoom?: Record<string, RoomUnreadCount>;
   onSelectRoom: (roomId: string) => void;
   onOpenCreateRoom: () => void;
+  onOpenNewDm?: () => void;
   onMarkAllRead?: () => void;
   username: string;
   avatarColor: string;
@@ -27,10 +35,12 @@ interface ChannelSidebarProps {
 
 function SidebarContent({
   rooms,
+  dms = [],
   currentRoomId,
   unreadByRoom,
   onSelectRoom,
   onOpenCreateRoom,
+  onOpenNewDm,
   onMarkAllRead,
   username,
   avatarColor,
@@ -102,6 +112,31 @@ function SidebarContent({
             currentRoomId={currentRoomId}
             unreadByRoom={unreadByRoom}
             onSelectRoom={onSelectRoom}
+          />
+        </div>
+
+        <div className="pt-2 border-t border-border/70">
+          <div className="flex items-center justify-between px-2 mb-2">
+            <span className="text-2xs font-semibold uppercase tracking-wider text-text-muted">
+              Direct messages
+            </span>
+            {onOpenNewDm && (
+              <IconButton
+                onClick={onOpenNewDm}
+                className="p-1"
+                title="New direct message"
+                aria-label="New direct message"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              </IconButton>
+            )}
+          </div>
+
+          <DmList
+            dms={dms}
+            currentRoomId={currentRoomId}
+            unreadByRoom={unreadByRoom}
+            onSelectDm={onSelectRoom}
           />
         </div>
       </div>

@@ -17,6 +17,7 @@ import {
 export interface MessageComposerProps {
   connected: boolean;
   roomLabel: string;
+  isDirect?: boolean;
   mentionCandidates?: RoomMemberSummary[];
   replyingTo?: MessageReplyPreview | null;
   uploadsEnabled?: boolean;
@@ -68,6 +69,7 @@ function detectMentionTrigger(
 export default function MessageComposer({
   connected,
   roomLabel,
+  isDirect = false,
   mentionCandidates = [],
   replyingTo = null,
   uploadsEnabled = false,
@@ -122,7 +124,10 @@ export default function MessageComposer({
   }, [mentionTrigger, mentionCandidates]);
 
   const mentionOpen =
-    connected && mentionTrigger !== null && filteredCandidates.length > 0;
+    !isDirect &&
+    connected &&
+    mentionTrigger !== null &&
+    filteredCandidates.length > 0;
 
   useEffect(() => {
     setActiveOptionIdx(0);
@@ -137,6 +142,11 @@ export default function MessageComposer({
   const handleChange = (value: string, selectionStart?: number | null) => {
     setDraft(value);
     onDraftChange(value);
+
+    if (isDirect) {
+      setMentionTrigger(null);
+      return;
+    }
 
     const caret = selectionStart ?? value.length;
     const trigger = detectMentionTrigger(value, caret);
@@ -540,8 +550,9 @@ export default function MessageComposer({
             )}
           />
           <span id={shortcutHintId} className="sr-only">
-            Press Enter to send, Shift+Enter for a new line. Type @ to mention a
-            member.
+            {isDirect
+              ? "Press Enter to send, Shift+Enter for a new line."
+              : "Press Enter to send, Shift+Enter for a new line. Type @ to mention a member."}
           </span>
 
           <div className="flex items-center gap-2 shrink-0">

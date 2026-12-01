@@ -58,3 +58,7 @@ export const DEFAULT_THUMBNAIL_WIDTH = 640;
 export const ATTACHMENT_STREAM_TIMEOUT_MS = 10_000;
 export const ATTACHMENT_STREAM_MAX_BYTES =
   MAX_ATTACHMENT_SIZE_BYTES + 64 * 1024; // 5 MB + 64 KB margin
+export const DM_SEARCH_MIN_LENGTH = 2;
+export const DM_SEARCH_MAX_LENGTH = 30;
+export const DM_SEARCH_LIMIT = 8;
+export const DM_SEARCH_DEBOUNCE_MS = 250;

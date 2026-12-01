@@ -61,7 +61,7 @@ export async function GET(
           status: true,
           messageId: true,
           message: { select: { deletedAt: true } },
-          room: { select: { slug: true, isPrivate: true } },
+          room: { select: { slug: true, isPrivate: true, isDirect: true } },
         },
       });
       if (!row) return null;
@@ -77,15 +77,23 @@ export async function GET(
         room: {
           slug: row.room.slug,
           isPrivate: row.room.isPrivate,
+          isDirect: row.room.isDirect,
         },
       };
     },
     canAccessRoom: async (roomSlug, userId) => {
       const room = await prisma.room.findUnique({
         where: { slug: roomSlug },
-        select: { id: true, isPrivate: true, ownerId: true },
+        select: { id: true, isPrivate: true, isDirect: true, ownerId: true },
       });
       if (!room) return false;
+      if (room.isDirect) {
+        const membership = await prisma.membership.findUnique({
+          where: { userId_roomId: { userId, roomId: room.id } },
+          select: { id: true },
+        });
+        return membership !== null;
+      }
       if (!room.isPrivate) return true;
       if (room.ownerId === userId) return true;
       const membership = await prisma.membership.findUnique({

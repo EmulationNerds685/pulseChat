@@ -16,7 +16,7 @@ export function getInitials(name: string): string {
 
 export type AvatarSize = "sm" | "md" | "lg";
 export type AvatarVariant = "auto" | "photo" | "color";
-export type AvatarStatus = "online" | "reconnecting";
+export type AvatarStatus = "online" | "reconnecting" | "offline";
 
 export interface AvatarProps {
   name: string;
@@ -101,9 +101,14 @@ export function Avatar({
     <div className="relative shrink-0">
       {avatarEl}
       <span
+        aria-hidden="true"
         className={cn(
           "absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-surface",
-          status === "online" ? "bg-success" : "bg-warning"
+          status === "online"
+            ? "bg-success"
+            : status === "reconnecting"
+              ? "bg-warning"
+              : "bg-surface border border-text-muted"
         )}
       />
     </div>

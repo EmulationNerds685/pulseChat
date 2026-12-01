@@ -89,6 +89,8 @@ model Room {
   name        String
   description String  @default("")
   isPrivate   Boolean @default(false)
+  isDirect    Boolean @default(false)
+  dmKey       String? @unique
   ownerId     String?
 
   owner       User?        @relation("RoomOwner", fields: [ownerId], references: [id], onDelete: SetNull)
@@ -101,12 +103,13 @@ model Room {
 }
 
 model Membership {
-  id                String   @id @default(cuid())
+  id                String    @id @default(cuid())
   userId            String
   roomId            String
-  lastReadAt        DateTime @default(now())
+  lastReadAt        DateTime  @default(now())
   lastReadMessageId String?
-  role              String   @default("member")
+  role              String    @default("member")
+  hiddenAt          DateTime?
 
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   room            Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
@@ -115,6 +118,7 @@ model Membership {
   createdAt DateTime @default(now())
 
   @@unique([userId, roomId])
+  @@index([roomId, userId])
 }
 
 model Message {

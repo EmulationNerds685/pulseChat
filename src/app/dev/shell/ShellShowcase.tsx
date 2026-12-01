@@ -6,6 +6,7 @@ import ConnectionBanner from "@/components/chat/ConnectionBanner";
 import CreateRoomModal from "@/components/chat/CreateRoomModal";
 import DeleteRoomDialog from "@/components/chat/DeleteRoomDialog";
 import EditRoomModal from "@/components/chat/EditRoomModal";
+import NewDmModal from "@/components/chat/NewDmModal";
 import OnlineUsersSidebar from "@/components/chat/OnlineUsersSidebar";
 import ProfileModal from "@/components/chat/ProfileModal";
 import RoomHeader from "@/components/chat/RoomHeader";
@@ -13,6 +14,8 @@ import { Button } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import type {
   AvatarMode,
+  DmSummary,
+  DmUserSummary,
   OnlineUser,
   RoomSummary,
   RoomUnreadCount,
@@ -26,7 +29,43 @@ const INITIAL_UNREAD_BY_ROOM: Record<string, RoomUnreadCount> = {
     mentions: 2,
   },
   engineering: { roomId: "engineering", unread: 2, mentions: 0 },
+  "dm-maya": { roomId: "dm-maya", unread: 3, mentions: 0 },
 };
+
+const INITIAL_DMS: DmSummary[] = [
+  {
+    id: "dm-maya",
+    peer: {
+      id: "u-maya",
+      name: "Maya Lin",
+      image: null,
+      avatarColor: "#ec4899",
+      avatarMode: "COLOR",
+      online: true,
+    },
+    lastMessageAt: "2026-12-01T10:00:00.000Z",
+    createdAt: "2026-12-01T09:00:00.000Z",
+  },
+  {
+    id: "dm-sarah",
+    peer: {
+      id: "u-sarah",
+      name: "Sarah Chen",
+      image: null,
+      avatarColor: "#10b981",
+      avatarMode: "COLOR",
+      online: false,
+    },
+    lastMessageAt: "2026-12-01T08:00:00.000Z",
+    createdAt: "2026-12-01T07:00:00.000Z",
+  },
+];
+
+const MOCK_SEARCHABLE_USERS: DmUserSummary[] = [
+  { id: "u-maya", name: "Maya Lin", image: null, avatarColor: "#ec4899", avatarMode: "COLOR" },
+  { id: "u-sarah", name: "Sarah Chen", image: null, avatarColor: "#10b981", avatarMode: "COLOR" },
+  { id: "u-jordan", name: "Jordan Lee", image: null, avatarColor: "#f59e0b", avatarMode: "COLOR" },
+];
 
 const OWNER_ID = "dev-owner-1";
 
@@ -112,9 +151,12 @@ export default function ShellShowcase() {
   const [usersDrawerOpen, setUsersDrawerOpen] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [newDmOpen, setNewDmOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [dms, setDms] = useState<DmSummary[]>(INITIAL_DMS);
+  const [dmSearchMode, setDmSearchMode] = useState<"normal" | "empty" | "error">("normal");
 
   const [username, setUsername] = useState("Alex Rivera");
   const [avatarColor, setAvatarColor] = useState("#6366f1");
@@ -126,6 +168,7 @@ export default function ShellShowcase() {
   >(INITIAL_UNREAD_BY_ROOM);
 
   const rooms = manyRooms ? FIFTEEN_ROOMS : THREE_ROOMS;
+  const activeDm = dms.find((d) => d.id === currentRoomId) ?? null;
   const activeRoom = rooms.find((r) => r.id === currentRoomId) ?? rooms[0];
 
   return (
@@ -216,6 +259,33 @@ export default function ShellShowcase() {
           <Button
             size="sm"
             variant="secondary"
+            onClick={() => setNewDmOpen(true)}
+          >
+            New DM Modal
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() =>
+              setDmSearchMode((m) =>
+                m === "normal" ? "empty" : m === "empty" ? "error" : "normal"
+              )
+            }
+          >
+            DM Search: {dmSearchMode}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() =>
+              setDms((prev) => (prev.length > 0 ? [] : INITIAL_DMS))
+            }
+          >
+            DMs: {dms.length > 0 ? "Populated" : "Empty"}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
             onClick={() => setProfileOpen(true)}
           >
             Profile Modal
@@ -234,13 +304,15 @@ export default function ShellShowcase() {
             open={roomsDrawerOpen}
             onClose={() => setRoomsDrawerOpen(false)}
             rooms={rooms}
-            currentRoomId={activeRoom.id}
+            dms={dms}
+            currentRoomId={activeDm ? activeDm.id : activeRoom.id}
             unreadByRoom={unreadByRoom}
             onSelectRoom={(id) => {
               setCurrentRoomId(id);
               setRoomsDrawerOpen(false);
             }}
             onOpenCreateRoom={() => setCreateOpen(true)}
+            onOpenNewDm={() => setNewDmOpen(true)}
             onMarkAllRead={() => setUnreadByRoom({})}
             username={username}
             avatarColor={avatarColor}
@@ -256,15 +328,24 @@ export default function ShellShowcase() {
 
           <main className="flex-1 flex flex-col min-w-0 bg-canvas">
             <RoomHeader
-              activeRoom={activeRoom}
-              currentRoomId={activeRoom.id}
-              isRoomOwner={isOwner}
+              activeRoom={activeDm ? undefined : activeRoom}
+              activeDm={activeDm}
+              currentRoomId={activeDm ? activeDm.id : activeRoom.id}
+              isRoomOwner={!activeDm && isOwner}
               canEditRoom={true}
               canDeleteRoom={true}
               onlineCount={MOCK_ONLINE.length}
               onOpenRoomsDrawer={() => setRoomsDrawerOpen(true)}
               onOpenEditRoom={() => setEditOpen(true)}
               onOpenDeleteRoom={() => setDeleteOpen(true)}
+              onHideDm={
+                activeDm
+                  ? () => {
+                      setDms((prev) => prev.filter((d) => d.id !== activeDm.id));
+                      setCurrentRoomId("general");
+                    }
+                  : undefined
+              }
               onToggleUsersDrawer={() => setUsersDrawerOpen((v) => !v)}
             />
 
@@ -273,25 +354,31 @@ export default function ShellShowcase() {
             <div className="flex-1 flex items-center justify-center p-6 text-center">
               <div className="space-y-2 max-w-sm">
                 <p className="text-sm font-medium text-text">
-                  Active room:{" "}
+                  {activeDm ? "Direct message: " : "Active room: "}
                   <span className="font-mono text-accent-text">
-                    {activeRoom.isPrivate ? activeRoom.name : `#${activeRoom.name}`}
+                    {activeDm
+                      ? `${activeDm.peer.name} (${activeDm.peer.online ? "Online" : "Offline"})`
+                      : activeRoom.isPrivate
+                        ? activeRoom.name
+                        : `#${activeRoom.name}`}
                   </span>
                 </p>
                 <p className="text-xs text-text-muted">
                   Use the toolbar above to inspect modals, connection states,
-                  room filtering, owner actions, and mobile drawers.
+                  room filtering, DM states, owner actions, and mobile drawers.
                 </p>
               </div>
             </div>
           </main>
 
-          <OnlineUsersSidebar
-            open={usersDrawerOpen}
-            onClose={() => setUsersDrawerOpen(false)}
-            onlineUsers={MOCK_ONLINE}
-            socketId="s-1"
-          />
+          {!activeDm && (
+            <OnlineUsersSidebar
+              open={usersDrawerOpen}
+              onClose={() => setUsersDrawerOpen(false)}
+              onlineUsers={MOCK_ONLINE}
+              socketId="s-1"
+            />
+          )}
         </div>
       </div>
 
@@ -299,6 +386,44 @@ export default function ShellShowcase() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         onCreateRoom={async () => null}
+      />
+      <NewDmModal
+        open={newDmOpen}
+        onClose={() => setNewDmOpen(false)}
+        onSearchUsers={async (q) => {
+          if (dmSearchMode === "error") {
+            return { ok: false, error: "Search service unavailable." };
+          }
+          if (dmSearchMode === "empty") {
+            return { ok: true, users: [] };
+          }
+          const lower = q.toLowerCase();
+          return {
+            ok: true,
+            users: MOCK_SEARCHABLE_USERS.filter((u) =>
+              u.name.toLowerCase().includes(lower)
+            ),
+          };
+        }}
+        onStartDm={async (uid) => {
+          const found = MOCK_SEARCHABLE_USERS.find((u) => u.id === uid);
+          if (!found) return "Cannot start this conversation.";
+          const id = `dm-${found.id}`;
+          setDms((prev) => {
+            if (prev.some((d) => d.id === id)) return prev;
+            return [
+              {
+                id,
+                peer: { ...found, online: true },
+                lastMessageAt: null,
+                createdAt: new Date().toISOString(),
+              },
+              ...prev,
+            ];
+          });
+          setCurrentRoomId(id);
+          return null;
+        }}
       />
       <EditRoomModal
         open={editOpen}
