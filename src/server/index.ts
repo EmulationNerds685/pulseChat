@@ -6,6 +6,7 @@ import {
   createPrismaSocketAuthenticator,
   type SocketAuthenticator,
 } from "./auth";
+import { buildCspDirectives } from "./csp";
 import { disconnectPrisma, getPrismaClient } from "./db";
 import {
   InMemoryPresenceStore,
@@ -99,7 +100,10 @@ app.prepare().then(() => {
       })
     : null;
 
+  const { cspHeader } = buildCspDirectives(process.env);
+
   const httpServer = createServer((req, res) => {
+    res.setHeader("Content-Security-Policy", cspHeader);
     const pathname = req.url?.split("?")[0];
 
     if (req.method === "GET" && pathname === "/healthz") {
