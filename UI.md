@@ -1,6 +1,6 @@
 # PulseChat UI Architecture & Design System
 
-> Last verified against commit `4beb9db` (Steps 8a, 8b, and 8c complete).
+> Last verified against commit `e3611a0` (Steps 8a, 8b, 8c, 8c.2, and 8d complete).
 
 ---
 
@@ -55,7 +55,7 @@ All colors, radii, typography, and motion durations are defined as CSS custom pr
 | `Input` / `Textarea` | `label`, `error`, `hint` | Auto-generated IDs linking `label`, `aria-invalid`, `aria-describedby`, `role="alert"` error |
 | `Checkbox` | `label` | Styled native checkbox with visible focus |
 | `Badge` | `variant`: `count \| status`; `tone`: `neutral \| accent \| success \| warning \| danger` | `accent` count used for unread/mention channel badges (`99+` cap); room online counts use `neutral` |
-| `Avatar` | `name`, `color`, `image`, `avatarMode`, `size` (`sm \| md \| lg`), `status`, `decorative` | Shows OAuth photo only when `avatarMode !== "COLOR"` and `image` exists; `alt=""` + `aria-hidden` when `decorative` |
+| `Avatar` | `name`, `color`, `image`, `avatarMode`, `size` (`sm \| md \| lg`), `status` (`online \| reconnecting \| offline`), `decorative` | Shows OAuth photo only when `avatarMode !== "COLOR"` and `image` exists; `alt=""` + `aria-hidden` when `decorative`; `offline` renders a hollow bordered dot (non-color contrast) |
 | `Modal` | `open`, `onClose`, `title`, `description` | Portal to `document.body`, `role="dialog"`, `aria-modal`, focus trap, `Escape` & scrim close, focus restore |
 | `Drawer` | `open`, `onClose`, `side` (`left \| right`), `label`, `backdropClassName` | Portal drawer with focus trap, `Escape` & scrim close, focus restore, safe-area inset padding |
 | `Skeleton` | `className` | `aria-hidden="true"`, `motion-safe:animate-pulse` (static under reduced motion) |
@@ -72,17 +72,17 @@ All colors, radii, typography, and motion durations are defined as CSS custom pr
 | **Loading** (`loading.tsx` & session loading) | `src/app/loading.tsx`, `src/components/chat/WorkspaceSkeleton.tsx` | 3-column `WorkspaceSkeleton` (`role="status"`, `aria-busy="true"`) |
 | **Error Boundary** (`error.tsx`) | `src/app/error.tsx` | `AuthCard` (`glowTone="danger"`) → `"Something went wrong"` + `"Try again"` button |
 | **Not Found** (`404`) | `src/app/not-found.tsx` | `AuthCard` → 404 message + `"Back to PulseChat"` link |
-| **Main Chat Workspace** (`/`, authenticated) | `src/components/chat/ChatWorkspace.tsx` | Skip link → `ChannelSidebar` (left) + `<main id="chat-main">` (`RoomHeader`, `ConnectionBanner`, `NoticeBanner`, `MessageFeed`, `JumpToLatestPill`, `TypingIndicator`, `MessageComposer`) + `OnlineUsersSidebar` (right) + 4 `Modal` dialogs |
+| **Main Chat Workspace** (`/`, authenticated) | `src/components/chat/ChatWorkspace.tsx` | Skip link → `ChannelSidebar` (left: Channels + Direct messages) + `<main id="chat-main">` (`RoomHeader`, `ConnectionBanner`, `NoticeBanner`, `MessageFeed`, `JumpToLatestPill`, `TypingIndicator`, `MessageComposer`) + `OnlineUsersSidebar` (right, hidden in DMs) + `Modal` dialogs (Create/Edit/Delete Room, Delete Message, Profile, New DM) |
 
 ---
 
 ## 5. Chat Component Map (`src/components/chat/`)
 
-- **Layout & Navigation:** `ChatWorkspace` (with feed drag-and-drop overlay when R2 uploads enabled), `ChannelSidebar` (with `"Mark all as read"`), `RoomList` (roving `tabIndex` + filter input when `> 8` rooms), `RoomListItem` (`aria-current="page"`, mono name, unread & `@` mention accent badges capped at `99+`, muted online count), `UserFooter`, `OnlineUsersSidebar` (with `OnlineUsersSkeleton` and `avatarMode` support), `RoomHeader` (`h1` mono name, `Lock`/`Hash`, inline owner actions at `sm+`, `role="menu"` overflow menu below `640px`).
+- **Layout & Navigation:** `ChatWorkspace` (with feed drag-and-drop overlay when uploads are enabled; hides `OnlineUsersSidebar` and auto-closes the right drawer on mobile in DMs), `ChannelSidebar` (with `"Mark all as read"`, Channels section, and `"Direct messages"` section with `"+"` button; channel filter never hides DMs), `RoomList` (roving `tabIndex` + filter input when `> 8` rooms), `RoomListItem` (`aria-current="page"`, mono name, unread & `@` mention accent badges capped at `99+`, muted online count), `DmList` (`<nav aria-label="Direct messages">`, roving `tabIndex`, `Avatar` online/offline dot, `99+` unread badge, `aria-current="page"`, empty state), `UserFooter`, `OnlineUsersSidebar` (with `OnlineUsersSkeleton` and `avatarMode` support; hidden in DMs), `RoomHeader` (Channel mode: `h1` mono name, `Lock`/`Hash`, inline owner actions at `sm+`, `role="menu"` overflow menu below `640px`, right drawer toggle; DM mode: peer `Avatar` with online/offline dot, peer name `h1`, `"Online"`/`"Offline"` status, `"Hide conversation"` overflow menu, Edit/Delete/Lock/Hash and right online-users toggle hidden).
 - **Status:** `ConnectionBanner` (`role="status"`, warning when disconnected, ~2s `"Back online"` on recovery), `NoticeBanner` (dismissible `role="status"`).
 - **Feed & Messages:** `MessageFeed` (client-side `transformSystemMessages` + `groupTransformedMessages`, date separators, `Unread` divider, `MessageFeedSkeleton` on room switch, dedicated `role="log" aria-live="polite"` for newly arriving messages from others — edits/reactions/remote deletes are not announced), `MessageItem` (grouped bubbles with `4px` corners, own messages right-aligned without avatar/name, hover/focus/touch action toolbar with Reply/React/Copy/Edit/Delete + `<640px` `role="menu"` overflow, inline edit mode with `(edited)` tooltip, muted `"This message was deleted"` tombstone, reaction chips with `aria-pressed` + 8-emoji picker popover, clickable quote-reply block with jump highlight, delivery status `Sending…` / `Failed` + `Retry`, `text-3xl` borderless emoji-only rendering, `>1200`-char collapse), `MarkdownContent` (sanitized GFM markdown with `CodeBlockCard` Copy, headings-as-bold, link hostname tooltip, mention chips outside code blocks), `MessageAttachments` (reserved `aspect-ratio` lazy image grid + broken-image fallback), `ImageLightbox` (`Modal` primitive, `ArrowLeft`/`ArrowRight`, download link), `SeenByIndicator` (reciprocal `"Seen by"` line + reader popover), `SystemMessage` + `SystemSummaryPill`, `EmptyRoomState`, `JumpToLatestPill`.
-- **Input:** `TypingIndicator` (fixed `h-5` slot, `motion-safe:animate-bounce` dots, 400ms debounced live region), `MessageComposer` (auto-growing textarea to `192px`, IME-safe `Enter`/`Shift+Enter`, `@mention` combobox/listbox autocomplete, `"Replying to"` bar with `Escape` cancel, collapsible `"Formatting"` hint disclosure, optional Attach `IconButton` + paste-from-clipboard + preview strip with progress/error/remove hidden when R2 is unconfigured, 90%/100% character counter, disabled `"Reconnecting…"` state).
-- **Modals:** `CreateRoomModal` (live `slugifyRoomName` preview, description counter, private switch), `EditRoomModal`, `DeleteRoomDialog` (type-to-confirm room name), `DeleteMessageDialog` (message soft-delete confirmation), `ProfileModal` (live preview, `OAuth photo` vs. `Color initials` radiogroup, 8-color radio swatch picker, `Send read receipts` switch, opt-in browser mention notifications).
+- **Input:** `TypingIndicator` (fixed `h-5` slot, `motion-safe:animate-bounce` dots, 400ms debounced live region), `MessageComposer` (auto-growing textarea to `192px`, IME-safe `Enter`/`Shift+Enter`, `@mention` combobox/listbox autocomplete disabled in DMs, `"Replying to"` bar with `Escape` cancel, collapsible `"Formatting"` hint disclosure, optional Attach `IconButton` + paste-from-clipboard + preview strip with progress/retryable-verify/error/remove hidden when uploads are unconfigured, 90%/100% character counter, disabled `"Reconnecting…"` state).
+- **Modals:** `CreateRoomModal` (live `slugifyRoomName` preview, description counter, private switch), `EditRoomModal`, `DeleteRoomDialog` (type-to-confirm room name), `DeleteMessageDialog` (message soft-delete confirmation), `NewDmModal` (debounced 250ms ARIA combobox/listbox search of shared-room users, keyboard nav, polite `aria-live` status, loading/empty/error states), `ProfileModal` (live preview, `OAuth photo` vs. `Color initials` radiogroup, 8-color radio swatch picker, `Send read receipts` switch, opt-in browser mention notifications).
 
 ---
 
@@ -112,7 +112,7 @@ All `/dev/*` routes return `404` (`notFound()`) when `NODE_ENV === "production"`
 | --- | --- |
 | `/dev/ui` | Interactive showcase of all `src/components/ui/` primitives |
 | `/dev/chat` | `MessageFeed`, `JumpToLatestPill`, `TypingIndicator`, and `MessageComposer` with all edge cases (grouping, day changes, 24-char names, 2000-char collapse, long URL, emoji-only, markdown + code blocks, unclosed fence, `@mentions`, delivery status, `"Seen by"` reader counts, unread divider, edited, deleted tombstone, reactions, quote-replies, mock image attachments + lightbox, `Owner Mod` toggle) + `375px` & connection toggles |
-| `/dev/shell` | Sidebars, drawers, `RoomHeader` (owner/member), `ConnectionBanner`, 3 vs. 15 rooms filter, and all 4 modals + `375px` toggle |
+| `/dev/shell` | Sidebars, drawers, `RoomHeader` (owner/member/DM), `ConnectionBanner`, 3 vs. 15 rooms filter, DM fixtures (populated, empty, unread, hidden, online/offline, `NewDmModal` normal/empty/error states), and all modals + `375px` toggle |
 | `/dev/states` | Sign-in card, every Auth Error variant, Workspace/Feed/Users skeletons, Error Boundary, 404 Not Found, and interactive system-message collapse + `375px` toggle |
 
 ---
@@ -120,7 +120,7 @@ All `/dev/*` routes return `404` (`notFound()`) when `NODE_ENV === "production"`
 ## 9. Known UI Gaps
 
 - No light theme yet (CSS variables are structured for a future `[data-theme="light"]` override).
-- Private-room member invite/revoke UI and Direct Messages (DMs) are not yet implemented (Step 8d).
+- Private-room member invite/revoke UI is not yet implemented.
 
 ---
 
@@ -134,3 +134,8 @@ Capture and place under `docs/screenshots/` when updating documentation:
 - `workspace-mobile-reconnecting.png` (375px — `ConnectionBanner` + disabled composer)
 - `modals-create-room.png`, `modals-delete-room.png`, `modals-profile.png` (1440px)
 - `empty-room.png` & `auth-error-not-linked.png` (1440px)
+- `dm-list-desktop.png` (1440px — Direct messages sidebar section with online/offline dots & unread badge)
+- `dm-new-message-modal.png` (1440px — `NewDmModal` search combobox results)
+- `dm-header-desktop.png` (1440px — DM workspace with peer header, `"Online"`/`"Offline"`, overflow menu, and right sidebar hidden)
+- `dm-empty.png` (1440px — empty DM state `"This is the start of your conversation with …"`)
+- `dm-mobile.png` (375px — active DM on mobile with no right-drawer toggle)
