@@ -19,7 +19,7 @@ This document records the accessibility architecture, automated checks, manual v
   - `Modal` and `Drawer` primitives provide focus traps, `Escape` dismissal, scrim click dismissal, and focus restoration to the triggering element.
   - `Escape` dismisses the message action toolbar, `<640px` message/header overflow menus (`role="menu"` with `ArrowUp`/`ArrowDown`), 8-emoji reaction picker (`ArrowLeft`/`ArrowRight`), inline edit mode, `"Replying to"` bar, `"Seen by"` reader popover, and `@mention` listbox.
   - `ImageLightbox` uses the `Modal` primitive (focus trap, `Escape` dismiss, focus restore) plus `ArrowLeft`/`ArrowRight` navigation between multi-image attachments.
-  - `MessageComposer` documents `Enter` / `Shift+Enter` and `@mention` via `aria-describedby`, provides an accessible collapsible `"Formatting"` disclosure (`aria-expanded`/`aria-controls`), and guards against sending during IME composition.
+  - `MessageComposer` documents `Enter` / `Shift+Enter` and `@mention` via `aria-describedby`, highlights focus on the outer composer container (while preserving Windows High Contrast outlines), and guards against sending during IME composition.
 
 - **Screen Reader Semantics**
   - Dedicated `role="log" aria-live="polite" aria-relevant="additions"` region in `MessageFeed` announces only newly arriving non-deleted messages from other users (truncated to 160 characters), skipping initial history loads, history prepends, own messages, edits, reactions, and remote deletes.

@@ -1,6 +1,6 @@
 # PulseChat (`nextjs-realtime-chat`) — Project Context
 
-> Last verified against commit `e3611a0` (Steps 8a, 8b, 8c, 8c.2, and 8d complete).
+> Last verified against commit `ea550ab` (Steps 8a, 8b, 8c, 8c.2, and 8d complete).
 
 ---
 
@@ -272,7 +272,7 @@ All connections authenticate in `io.use()` via the Auth.js session cookie (`__Se
 - Real-time messaging, 50-message cursor pagination + infinite scroll upward, optimistic delivery status (`Sending…` / `Failed` + `Retry`) with idempotent `clientId`
 - Read state (`Membership.lastReadMessageId`), per-room unread & `@mention` count badges (capped `99+`), unread divider, `"Mark all as read"`, document-title `(N)` prefix when hidden, `@mention` autocomplete & chips, reciprocal `"Seen by"` read receipts + opt-in browser mention notifications
 - Inline message edit (`(edited)` tooltip), soft delete with confirmation modal & room-owner moderation (`"This message was deleted"` tombstone), 8-emoji reactions with optimistic toggle/rollback, and quote-replies with click-to-jump highlight
-- Sanitized GFM markdown rendering (bold, italic, strikethrough, inline/fenced code with Copy, blockquotes, lists, safe links with hostname hover/focus, headings-as-bold; raw HTML/images/tables/iframes disabled) + collapsible composer formatting hint
+- Sanitized GFM markdown rendering (bold, italic, strikethrough, inline/fenced code with Copy, blockquotes, lists, safe links with hostname hover/focus, headings-as-bold; raw HTML/images/tables/iframes disabled)
 - Optional image uploads via pluggable storage (`Cloudinary` or `Cloudflare R2`): signed direct uploads, XHR progress, retryable `confirm_upload` on 429, drag-and-drop, clipboard paste, server-side verification (`<=5 MB`, `<=8000px`, 50 MB/day quota), access-controlled `/api/attachments/[id]` (302 for public rooms, streamed for private rooms & DMs), aspect-ratio grid, keyboard-navigable lightbox, deletion & orphan cleanup
 - **1:1 Direct Messages (Step 8d):** Reuses existing room machinery (unreads, read receipts, delivery status, reactions, edit/delete, replies, markdown, attachments), shared-room user search (`search_users`), race-safe `start_dm`, per-user `hide_dm` (reappears on new message), shared-store `user_presence` dots (visible regardless of `readReceipts`), DM sidebar section & `NewDmModal`, and streamlined DM workspace (right online-users sidebar hidden)
 - Profile modal (`displayName`, `OAuth photo` vs. `Color initials`, `avatarMode`, `readReceipts`, mention notifications)
