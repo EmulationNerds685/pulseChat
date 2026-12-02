@@ -99,7 +99,7 @@ body {
 }
 
 /* Consistent keyboard focus ring across all interactive elements */
-:is(button, a, input, textarea, select, [tabindex]):focus-visible {
+:is(button, a, input, textarea, select, [tabindex]):not([data-composer-input]):focus-visible {
   outline: 2px solid var(--accent-hover);
   outline-offset: 2px;
 }

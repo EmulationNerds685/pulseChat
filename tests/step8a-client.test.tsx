@@ -80,6 +80,29 @@ describe("formatSeenByText & SeenByIndicator", () => {
       screen.queryByRole("dialog", { name: "Seen by details" })
     ).toBeNull();
   });
+
+  it("renders only 'Seen' without username or popover in DMs", () => {
+    render(
+      <SeenByIndicator
+        isDirect
+        readers={[
+          {
+            userId: "u-maya",
+            username: "Maya",
+            avatarColor: "#ec4899",
+            avatarImage: null,
+            avatarMode: "COLOR",
+            lastReadMessageId: "m-1",
+            readAt: "2026-11-30T10:05:00.000Z",
+          },
+        ]}
+      />
+    );
+
+    expect(screen.getByText("Seen")).toBeTruthy();
+    expect(screen.queryByText(/Seen by/i)).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
 });
 
 describe("useReadReceipts", () => {

@@ -9,9 +9,13 @@ import type { RoomReadState } from "@/types/chat";
 
 export interface SeenByIndicatorProps {
   readers: RoomReadState[];
+  isDirect?: boolean;
 }
 
-export default function SeenByIndicator({ readers }: SeenByIndicatorProps) {
+export default function SeenByIndicator({
+  readers,
+  isDirect = false,
+}: SeenByIndicatorProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const popoverId = useId();
@@ -44,6 +48,21 @@ export default function SeenByIndicator({ readers }: SeenByIndicatorProps) {
       document.removeEventListener("mousedown", onPointerDown);
     };
   }, [open]);
+
+  if (isDirect && hasReaders) {
+    const readAt = readers[0]?.readAt;
+    return (
+      <div className="relative h-5 mt-1 flex items-center justify-end gap-1.5">
+        <span
+          className="inline-flex items-center px-1 text-2xs text-text-muted"
+          title={readAt ? `Seen ${formatFullTimestamp(readAt)}` : undefined}
+          suppressHydrationWarning
+        >
+          Seen
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div

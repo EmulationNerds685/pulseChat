@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, CornerUpLeft, ImagePlus, Info, RotateCcw, Send, X } from "lucide-react";
+import { AlertCircle, CornerUpLeft, ImagePlus, RotateCcw, Send, X } from "lucide-react";
 import { Avatar, IconButton } from "@/components/ui";
 import type { DraftAttachment } from "@/hooks/useImageUploads";
 import { cn } from "@/lib/cn";
@@ -87,7 +87,6 @@ export default function MessageComposer({
   onStopTyping,
 }: MessageComposerProps) {
   const [draft, setDraft] = useState("");
-  const [showFormatHint, setShowFormatHint] = useState(false);
   const [mentionTrigger, setMentionTrigger] = useState<MentionTrigger | null>(
     null
   );
@@ -100,7 +99,6 @@ export default function MessageComposer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const isComposingRef = useRef(false);
   const shortcutHintId = useId();
-  const formatHintId = useId();
   const listboxId = useId();
 
   useLayoutEffect(() => {
@@ -517,6 +515,7 @@ export default function MessageComposer({
 
           <textarea
             ref={textareaRef}
+            data-composer-input="true"
             rows={1}
             maxLength={MAX_MESSAGE_LENGTH}
             value={draft}
@@ -539,11 +538,7 @@ export default function MessageComposer({
               connected ? `Message ${roomLabel}` : "Reconnecting to server"
             }
             aria-describedby={shortcutHintId}
-            placeholder={
-              connected
-                ? `Message ${roomLabel}… (Enter to send)`
-                : "Reconnecting…"
-            }
+            placeholder={connected ? "Send a message" : "Reconnecting…"}
             className={cn(
               "flex-1 resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm leading-relaxed text-text placeholder:text-text-muted focus:outline-none max-h-48",
               !connected && "cursor-not-allowed opacity-70"
@@ -579,48 +574,6 @@ export default function MessageComposer({
             </IconButton>
           </div>
         </div>
-
-        <div className="flex items-center justify-between gap-2 px-3 pb-1.5">
-          <button
-            type="button"
-            aria-expanded={showFormatHint}
-            aria-controls={formatHintId}
-            onClick={() => setShowFormatHint((v) => !v)}
-            className="inline-flex items-center gap-1 text-2xs text-text-muted hover:text-text-secondary transition duration-fast cursor-pointer"
-          >
-            <Info className="h-3 w-3" aria-hidden="true" />
-            <span>Formatting</span>
-          </button>
-        </div>
-
-        {showFormatHint && (
-          <div
-            id={formatHintId}
-            className="border-t border-border/70 bg-surface-raised/40 px-3 py-1.5 text-2xs text-text-secondary flex flex-wrap gap-x-3 gap-y-1"
-          >
-            <span>
-              <code className="font-mono text-text">**bold**</code>
-            </span>
-            <span>
-              <code className="font-mono text-text">*italic*</code>
-            </span>
-            <span>
-              <code className="font-mono text-text">~~strike~~</code>
-            </span>
-            <span>
-              <code className="font-mono text-text">`code`</code>
-            </span>
-            <span>
-              <code className="font-mono text-text">```block```</code>
-            </span>
-            <span>
-              <code className="font-mono text-text">&gt; quote</code>
-            </span>
-            <span>
-              <code className="font-mono text-text">- list</code>
-            </span>
-          </div>
-        )}
 
         {!connected && (
           <div className="flex items-center gap-2 border-t border-warning/20 bg-warning-soft px-3 py-1.5 text-xs text-warning-text rounded-b-card">

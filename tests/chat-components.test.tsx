@@ -217,7 +217,7 @@ describe("MessageComposer", () => {
     );
 
     const textarea = screen.getByPlaceholderText(
-      "Message #general… (Enter to send)"
+      "Send a message"
     ) as HTMLTextAreaElement;
 
     fireEvent.change(textarea, { target: { value: "Hi there" } });
@@ -242,7 +242,7 @@ describe("MessageComposer", () => {
     );
 
     const textarea = screen.getByPlaceholderText(
-      "Message #general… (Enter to send)"
+      "Send a message"
     ) as HTMLTextAreaElement;
 
     fireEvent.change(textarea, { target: { value: "Line 1" } });
@@ -264,7 +264,7 @@ describe("MessageComposer", () => {
     );
 
     const textarea = screen.getByPlaceholderText(
-      "Message #general… (Enter to send)"
+      "Send a message"
     ) as HTMLTextAreaElement;
 
     fireEvent.change(textarea, { target: { value: "にほんご" } });
@@ -289,7 +289,7 @@ describe("MessageComposer", () => {
     );
 
     const textarea = screen.getByPlaceholderText(
-      "Message #general… (Enter to send)"
+      "Send a message"
     ) as HTMLTextAreaElement;
 
     // Below 90% (1799 chars) -> counter hidden

@@ -9,6 +9,7 @@ import ImageLightbox from "./ImageLightbox";
 export interface MessageAttachmentsProps {
   attachments: MessageAttachment[];
   isMe: boolean;
+  standalone?: boolean;
 }
 
 function computeAspectRatio(att: MessageAttachment): string {
@@ -29,6 +30,7 @@ function buildThumbnailUrl(url: string): string {
 export default function MessageAttachments({
   attachments,
   isMe,
+  standalone = false,
 }: MessageAttachmentsProps) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
@@ -41,7 +43,8 @@ export default function MessageAttachments({
     <>
       <div
         className={cn(
-          "mt-1.5 grid gap-1.5",
+          "grid gap-1.5",
+          !standalone && "mt-1.5",
           isSingle
             ? "grid-cols-1 max-w-[320px]"
             : "grid-cols-2 max-w-[360px]",
@@ -57,7 +60,7 @@ export default function MessageAttachments({
               onClick={() => setLightboxIndex(idx)}
               aria-label={`Open image ${att.fileName}`}
               style={{ aspectRatio: computeAspectRatio(att) }}
-              className="group/att relative block w-full overflow-hidden rounded-control border border-border bg-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+              className="group/att relative block w-full overflow-hidden rounded-control bg-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
             >
               {isBroken ? (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 p-3 text-center text-text-muted">

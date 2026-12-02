@@ -45,6 +45,7 @@ export interface MessageItemProps {
   isLatestOwnMessage?: boolean;
   seenByReaders?: RoomReadState[];
   showReadReceipts?: boolean;
+  isDirect?: boolean;
   currentUserId?: string;
   isRoomOwner?: boolean;
   isHighlighted?: boolean;
@@ -100,6 +101,7 @@ function MessageItemComponent({
   isLatestOwnMessage = false,
   seenByReaders = [],
   showReadReceipts = false,
+  isDirect = false,
   currentUserId,
   isRoomOwner = false,
   isHighlighted = false,
@@ -603,6 +605,22 @@ function MessageItemComponent({
                 </span>
               )}
             </div>
+          ) : attachments.length > 0 && !visibleContent && !message.replyTo ? (
+            <div
+              className={cn(
+                "min-w-0",
+                isSending && "opacity-75",
+                isFailed && "rounded-control ring-1 ring-danger"
+              )}
+              title={fullTimestamp}
+              suppressHydrationWarning
+            >
+              <MessageAttachments
+                attachments={attachments}
+                isMe={isMe}
+                standalone
+              />
+            </div>
           ) : (
             <div
               className={cn(
@@ -861,7 +879,9 @@ function MessageItemComponent({
           isLatestOwnMessage &&
           showReadReceipts &&
           !isSending &&
-          !isFailed && <SeenByIndicator readers={seenByReaders} />}
+          !isFailed && (
+            <SeenByIndicator readers={seenByReaders} isDirect={isDirect} />
+          )}
       </div>
 
       <span className="sr-only" aria-live="polite">

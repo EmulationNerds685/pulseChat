@@ -273,6 +273,7 @@ export default function MessageFeed({
                     isLatestOwnMessage={isLatestOwn}
                     seenByReaders={isLatestOwn ? latestOwnReaders : undefined}
                     showReadReceipts={showReadReceipts}
+                    isDirect={isDirect}
                     currentUserId={currentUserId}
                     isRoomOwner={isRoomOwner}
                     isHighlighted={highlightedMessageId === entry.message.id}

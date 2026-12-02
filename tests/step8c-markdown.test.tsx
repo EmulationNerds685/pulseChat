@@ -136,7 +136,7 @@ describe("Step 8c: Safe Markdown rendering", () => {
     expect(elapsed).toBeLessThan(2500);
   });
 
-  it("toggles accessible collapsible formatting hint in MessageComposer with no axe violations", async () => {
+  it("renders MessageComposer cleanly without a Formatting toggle and with no axe violations", async () => {
     const { container } = render(
       <MessageComposer
         connected={true}
@@ -147,11 +147,8 @@ describe("Step 8c: Safe Markdown rendering", () => {
       />
     );
 
-    const toggle = screen.getByRole("button", { name: "Formatting" });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("**bold**")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Formatting" })).toBeNull();
+    expect(screen.getByPlaceholderText("Send a message")).toBeTruthy();
 
     const results = await axe(container, {
       rules: { "color-contrast": { enabled: false } },
