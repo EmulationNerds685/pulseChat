@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   AlertCircle,
@@ -117,6 +117,7 @@ function MessageItemComponent({
   const [expanded, setExpanded] = useState(false);
   const [touchActive, setTouchActive] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerBelow, setPickerBelow] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editDraft, setEditDraft] = useState("");
@@ -124,7 +125,9 @@ function MessageItemComponent({
   const [editError, setEditError] = useState<string | null>(null);
 
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const bubbleContainerRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const overflowRef = useRef<HTMLDivElement>(null);
 
@@ -144,10 +147,24 @@ function MessageItemComponent({
     }
   }, [isEditing]);
 
-  // Close popovers on outside click
+  // Flip reaction picker below the message when there is not enough room above
+  useLayoutEffect(() => {
+    if (!pickerOpen) return;
+    const bubbleEl = bubbleContainerRef.current;
+    if (!bubbleEl) return;
+    const bubbleRect = bubbleEl.getBoundingClientRect();
+    const scrollRegion = bubbleEl.closest('[role="region"]');
+    const regionTop = scrollRegion
+      ? scrollRegion.getBoundingClientRect().top
+      : 0;
+    const spaceAbove = bubbleRect.top - regionTop;
+    setPickerBelow(spaceAbove < 64 || bubbleRect.top < 110);
+  }, [pickerOpen]);
+
+  // Close popovers and mobile tap-active toolbar on outside tap/click
   useEffect(() => {
-    if (!pickerOpen && !overflowOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
+    if (!pickerOpen && !overflowOpen && !touchActive) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node | null;
       if (pickerOpen && pickerRef.current && !pickerRef.current.contains(target)) {
         setPickerOpen(false);
@@ -159,10 +176,17 @@ function MessageItemComponent({
       ) {
         setOverflowOpen(false);
       }
+      if (touchActive && rowRef.current && !rowRef.current.contains(target)) {
+        setTouchActive(false);
+      }
     };
     document.addEventListener("mousedown", handlePointerDown);
-    return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [pickerOpen, overflowOpen]);
+    document.addEventListener("touchstart", handlePointerDown, { passive: true });
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("touchstart", handlePointerDown);
+    };
+  }, [pickerOpen, overflowOpen, touchActive]);
 
   const isDeleted = Boolean(message.deletedAt);
   const isSending = isMe && message.deliveryStatus === "sending";
@@ -419,12 +443,15 @@ function MessageItemComponent({
     const isDeletedOriginal = Boolean(
       message.replyTo.deleted || !message.replyTo.snippet
     );
+    const fullSnippet = isDeletedOriginal
+      ? "Original message was deleted"
+      : message.replyTo.snippet;
     const canJump = Boolean(onJumpToMessage && !isDeletedOriginal);
     const quoteBody = (
       <>
         <span
           className={cn(
-            "block text-2xs font-semibold truncate",
+            "block min-w-0 text-2xs font-semibold truncate leading-normal",
             isMe ? "text-on-accent/90" : "text-text-secondary"
           )}
         >
@@ -432,20 +459,18 @@ function MessageItemComponent({
         </span>
         <span
           className={cn(
-            "block text-xs truncate",
+            "block min-w-0 text-xs truncate leading-normal",
             isDeletedOriginal && "italic",
             isMe ? "text-on-accent/75" : "text-text-muted"
           )}
         >
-          {isDeletedOriginal
-            ? "Original message was deleted"
-            : message.replyTo.snippet}
+          {fullSnippet}
         </span>
       </>
     );
 
     const quoteClasses = cn(
-      "mb-1.5 block w-full text-left rounded-control border-l-2 px-2.5 py-1 transition duration-fast",
+      "mb-1.5 block w-full min-w-0 max-w-full overflow-hidden text-left rounded-control border-l-2 px-2.5 py-1 transition duration-fast",
       isMe
         ? "border-on-accent/60 bg-canvas/20 hover:bg-canvas/30"
         : "border-accent bg-canvas/50 hover:bg-canvas/80"
@@ -457,6 +482,7 @@ function MessageItemComponent({
           type="button"
           onClick={() => onJumpToMessage?.(message.replyTo!.id)}
           aria-label={`Jump to message from ${message.replyTo.senderName}`}
+          title={fullSnippet}
           className={cn(quoteClasses, "cursor-pointer")}
         >
           {quoteBody}
@@ -464,16 +490,21 @@ function MessageItemComponent({
       );
     }
 
-    return <div className={quoteClasses}>{quoteBody}</div>;
+    return (
+      <div title={fullSnippet} className={quoteClasses}>
+        {quoteBody}
+      </div>
+    );
   };
 
   return (
     <div
+      ref={rowRef}
       data-message-id={message.id}
       onClick={handleRowClick}
       onKeyDown={handleRowKeyDown}
       className={cn(
-        "group/msg relative flex items-end gap-2.5 rounded-bubble transition-colors duration-normal",
+        "group/msg relative flex items-start gap-2.5 rounded-bubble transition-colors duration-normal",
         isMe ? "flex-row-reverse" : "flex-row",
         isFirstInGroup ? "mt-3 first:mt-0" : "mt-0.5",
         isHighlighted && "bg-accent-soft/40 ring-2 ring-accent/60"
@@ -526,6 +557,8 @@ function MessageItemComponent({
             isMe ? "flex-row-reverse" : "flex-row"
           )}
         >
+          {/* Bubble + anchored reaction picker */}
+          <div ref={bubbleContainerRef} className="relative min-w-0 max-w-full">
           {/* Tombstone, inline editor, emoji-only, or normal bubble */}
           {isDeleted ? (
             <div
@@ -629,7 +662,7 @@ function MessageItemComponent({
                 isMe
                   ? "bg-accent text-on-accent"
                   : mentionsMe
-                    ? "bg-surface-raised border border-accent-hover/60 text-text"
+                    ? "bg-surface-raised border border-border border-l-2 border-l-accent text-text"
                     : "bg-surface-raised border border-border text-text",
                 isSending && "opacity-75",
                 isFailed && "ring-1 ring-danger"
@@ -679,106 +712,17 @@ function MessageItemComponent({
             </div>
           )}
 
-          {/* Hover / focus / touch action toolbar + per-message timestamp */}
-          {showToolbar && (
-            <div
-              className={cn(
-                "relative flex items-center gap-1 shrink-0 transition-opacity duration-fast",
-                touchActive || pickerOpen || overflowOpen
-                  ? "opacity-100"
-                  : "opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100"
-              )}
-            >
-              {/* Desktop inline toolbar */}
-              <div
-                role="toolbar"
-                aria-label="Message actions"
-                className="hidden sm:inline-flex items-center rounded-control border border-border bg-surface p-0.5 shadow-sm"
-              >
-                {actions.map((action) => (
-                  <IconButton
-                    key={action.id}
-                    variant="ghost"
-                    aria-label={action.label}
-                    title={action.label}
-                    onClick={action.onSelect}
-                    className={cn(
-                      "h-6 w-6 p-0",
-                      action.danger &&
-                      "hover:text-danger-text hover:bg-danger-soft"
-                    )}
-                  >
-                    {action.icon}
-                  </IconButton>
-                ))}
-              </div>
-
-              {/* Narrow-screen (<640px) overflow menu */}
-              <div ref={overflowRef} className="relative sm:hidden">
-                <IconButton
-                  variant="ghost"
-                  aria-label="More message actions"
-                  aria-haspopup="menu"
-                  aria-expanded={overflowOpen}
-                  onClick={() => setOverflowOpen((v) => !v)}
-                  className="h-7 w-7 p-0 rounded-control border border-border bg-surface shadow-sm"
-                >
-                  <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-                </IconButton>
-
-                {overflowOpen && (
-                  <div
-                    role="menu"
-                    aria-label="Message actions"
-                    onKeyDown={handleOverflowKeyDown}
-                    className={cn(
-                      "absolute bottom-full mb-1 z-30 min-w-[148px] rounded-card border border-border bg-surface p-1 shadow-lg",
-                      isMe ? "right-0" : "left-0"
-                    )}
-                  >
-                    {actions.map((action) => (
-                      <button
-                        key={action.id}
-                        type="button"
-                        role="menuitem"
-                        onClick={action.onSelect}
-                        className={cn(
-                          "flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-xs transition duration-fast cursor-pointer",
-                          action.danger
-                            ? "text-danger-text hover:bg-danger-soft"
-                            : "text-text hover:bg-surface-raised"
-                        )}
-                      >
-                        {action.icon}
-                        <span>{action.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {timeLabel && (isMe || !isFirstInGroup) && (
-                <time
-                  dateTime={message.timestamp}
-                  title={fullTimestamp}
-                  suppressHydrationWarning
-                  className="text-2xs font-mono text-text-muted px-0.5 shrink-0"
-                >
-                  {timeLabel}
-                </time>
-              )}
-            </div>
-          )}
-
-          {/* Reaction emoji picker popover */}
+          {/* Reaction emoji picker popover anchored to the message bubble */}
           {pickerOpen && onToggleReaction && !isDeleted && (
             <div
               ref={pickerRef}
               role="dialog"
               aria-label="Choose a reaction"
+              data-placement={pickerBelow ? "bottom" : "top"}
               onKeyDown={handlePickerKeyDown}
               className={cn(
-                "absolute bottom-full mb-1.5 z-30 flex items-center gap-0.5 rounded-card border border-border bg-surface p-1 shadow-lg",
+                "absolute z-30 flex items-center gap-0.5 rounded-card border border-border bg-surface p-1 shadow-lg",
+                pickerBelow ? "top-full mt-1.5" : "bottom-full mb-1.5",
                 isMe ? "right-0" : "left-0"
               )}
             >
@@ -796,6 +740,112 @@ function MessageItemComponent({
                   {emoji}
                 </button>
               ))}
+            </div>
+          )}
+          </div>
+
+          {/* Hover / focus / touch action toolbar + per-message timestamp */}
+          {showToolbar && (
+            <div
+              className={cn(
+                "relative flex items-center gap-1 shrink-0 transition-opacity duration-fast",
+                touchActive || pickerOpen || overflowOpen
+                  ? "opacity-100 pointer-events-auto"
+                  : "opacity-0 pointer-events-none group-hover/msg:opacity-100 group-hover/msg:pointer-events-auto group-focus-within/msg:opacity-100 group-focus-within/msg:pointer-events-auto"
+              )}
+            >
+              {/* Desktop inline toolbar */}
+              <div
+                role="toolbar"
+                aria-label="Message actions"
+                className="hidden sm:inline-flex items-center rounded-control border border-border bg-surface p-0.5 shadow-sm"
+              >
+                {actions.map((action, idx) => (
+                  <Fragment key={action.id}>
+                    {action.danger && idx > 0 && (
+                      <span
+                        aria-hidden="true"
+                        className="mx-0.5 h-3.5 w-px bg-border"
+                      />
+                    )}
+                    <IconButton
+                      variant="ghost"
+                      aria-label={action.label}
+                      title={action.label}
+                      onClick={action.onSelect}
+                      className={cn(
+                        "h-6 w-6 p-0",
+                        action.danger &&
+                          "hover:text-danger-text hover:bg-danger-soft focus-visible:text-danger-text focus-visible:bg-danger-soft"
+                      )}
+                    >
+                      {action.icon}
+                    </IconButton>
+                  </Fragment>
+                ))}
+              </div>
+
+              {/* Narrow-screen (<640px) overflow menu — 40px touch target, shown only when tapped/focused/open */}
+              <div ref={overflowRef} className="relative sm:hidden">
+                <IconButton
+                  variant="ghost"
+                  aria-label="More message actions"
+                  aria-haspopup="menu"
+                  aria-expanded={overflowOpen}
+                  onClick={() => setOverflowOpen((v) => !v)}
+                  className="h-10 w-10 p-0 rounded-control border border-border bg-surface shadow-sm"
+                >
+                  <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                </IconButton>
+
+                {overflowOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Message actions"
+                    onKeyDown={handleOverflowKeyDown}
+                    className={cn(
+                      "absolute bottom-full mb-1 z-30 min-w-[148px] rounded-card border border-border bg-surface p-1 shadow-lg",
+                      isMe ? "right-0" : "left-0"
+                    )}
+                  >
+                    {actions.map((action, idx) => (
+                      <Fragment key={action.id}>
+                        {action.danger && idx > 0 && (
+                          <div
+                            role="separator"
+                            className="my-1 h-px bg-border"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={action.onSelect}
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-xs transition duration-fast cursor-pointer",
+                            action.danger
+                              ? "text-danger-text hover:bg-danger-soft focus-visible:bg-danger-soft"
+                              : "text-text hover:bg-surface-raised"
+                          )}
+                        >
+                          {action.icon}
+                          <span>{action.label}</span>
+                        </button>
+                      </Fragment>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {timeLabel && (isMe || !isFirstInGroup) && (
+                <time
+                  dateTime={message.timestamp}
+                  title={fullTimestamp}
+                  suppressHydrationWarning
+                  className="hidden sm:inline text-2xs font-mono text-text-muted px-0.5 shrink-0"
+                >
+                  {timeLabel}
+                </time>
+              )}
             </div>
           )}
         </div>
@@ -876,11 +926,38 @@ function MessageItemComponent({
         )}
 
         {isMe &&
-          isLatestOwnMessage &&
-          showReadReceipts &&
+          (isLastInGroup || (isLatestOwnMessage && showReadReceipts)) &&
           !isSending &&
           !isFailed && (
-            <SeenByIndicator readers={seenByReaders} isDirect={isDirect} />
+            <div className="h-5 mt-1 flex items-center justify-end gap-1.5">
+              {timeLabel && (
+                <time
+                  dateTime={message.timestamp}
+                  title={fullTimestamp}
+                  suppressHydrationWarning
+                  className="text-2xs font-mono text-text-muted shrink-0"
+                >
+                  {timeLabel}
+                </time>
+              )}
+              {isLatestOwnMessage && showReadReceipts && (
+                <>
+                  {timeLabel && (
+                    <span
+                      aria-hidden="true"
+                      className="text-2xs text-text-muted"
+                    >
+                      ·
+                    </span>
+                  )}
+                  <SeenByIndicator
+                    readers={seenByReaders}
+                    isDirect={isDirect}
+                    inline
+                  />
+                </>
+              )}
+            </div>
           )}
       </div>
 

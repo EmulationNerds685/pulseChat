@@ -26,18 +26,37 @@ function userMsg(id: string, content: string, minutesOffset: number): ChatMessag
 }
 
 describe("transformSystemMessages", () => {
-  it("hides the current user's own joined system message while keeping others", () => {
+  it("hides all join and leave system pills in public rooms", () => {
     const msgs = [
       sysMsg("s1", "Alex joined #general", 0),
       sysMsg("s2", "Maya joined #general", 1),
-      userMsg("m1", "Hello", 2),
+      sysMsg("s3", "Maya left #general", 2),
+      sysMsg("s4", "Sam left the chat", 3),
+      userMsg("m1", "Hello", 4),
     ];
 
-    const result = transformSystemMessages(msgs, "Alex");
+    const result = transformSystemMessages(msgs, "Alex", { isPrivate: false });
+    expect(result).toHaveLength(1);
+    expect(result[0]).toMatchObject({
+      kind: "message",
+      message: { id: "m1" },
+    });
+  });
+
+  it("in private rooms, hides own join and all leave pills while keeping other users' joins", () => {
+    const msgs = [
+      sysMsg("s1", "Alex joined #secret", 0),
+      sysMsg("s2", "Maya joined #secret", 1),
+      sysMsg("s3", "Maya left #secret", 2),
+      sysMsg("s4", "Sam left the chat", 3),
+      userMsg("m1", "Hello", 4),
+    ];
+
+    const result = transformSystemMessages(msgs, "Alex", { isPrivate: true });
     expect(result).toHaveLength(2);
     expect(result[0]).toMatchObject({
       kind: "message",
-      message: { id: "s2", content: "Maya joined #general" },
+      message: { id: "s2", content: "Maya joined #secret" },
     });
     expect(result[1]).toMatchObject({
       kind: "message",
@@ -45,49 +64,35 @@ describe("transformSystemMessages", () => {
     });
   });
 
-  it("collapses consecutive join + leave for the same user within 5 minutes", () => {
+  it("never displays 'left' pills in either public or private rooms", () => {
     const msgs = [
-      sysMsg("s1", "Techkiee_bot joined #general", 0),
-      sysMsg("s2", "Techkiee_bot left #general", 4),
+      sysMsg("s1", "Techkiee_bot left #general", 1),
+      sysMsg("s2", "Techkiee_bot left the chat", 2),
     ];
 
-    const result = transformSystemMessages(msgs, "Alex");
-    expect(result).toHaveLength(1);
-    expect(result[0]).toMatchObject({
-      kind: "message",
-      message: { content: "Techkiee_bot joined and left" },
-    });
+    expect(transformSystemMessages(msgs, "Alex", { isPrivate: false })).toHaveLength(0);
+    expect(transformSystemMessages(msgs, "Alex", { isPrivate: true })).toHaveLength(0);
   });
 
-  it("does not collapse join + leave when more than 5 minutes apart", () => {
-    const msgs = [
-      sysMsg("s1", "Techkiee_bot joined #general", 0),
-      sysMsg("s2", "Techkiee_bot left #general", 6),
-    ];
-
-    const result = transformSystemMessages(msgs, "Alex");
-    expect(result).toHaveLength(2);
-  });
-
-  it("collapses runs of 3+ consecutive system messages into one summary item", () => {
+  it("collapses runs of 3+ consecutive remaining join system messages in private rooms", () => {
     const msgs = [
       userMsg("m1", "Before", 0),
-      sysMsg("s1", "Sam joined #general", 1),
-      sysMsg("s2", "Maya joined #general", 2),
-      sysMsg("s3", "Sam left the chat", 3),
-      sysMsg("s4", "Chris joined #general", 4),
+      sysMsg("s1", "Sam joined #secret", 1),
+      sysMsg("s2", "Maya joined #secret", 2),
+      sysMsg("s3", "Sam left #secret", 3),
+      sysMsg("s4", "Chris joined #secret", 4),
       userMsg("m2", "After", 5),
     ];
 
-    const result = transformSystemMessages(msgs, "Alex");
+    const result = transformSystemMessages(msgs, "Alex", { isPrivate: true });
     expect(result).toHaveLength(3);
     expect(result[0]).toMatchObject({ kind: "message", message: { id: "m1" } });
     expect(result[1]).toMatchObject({
       kind: "system-summary",
-      label: "4 people joined or left",
+      label: "3 people joined",
     });
     if (result[1].kind === "system-summary") {
-      expect(result[1].items).toHaveLength(4);
+      expect(result[1].items).toHaveLength(3);
     }
     expect(result[2]).toMatchObject({ kind: "message", message: { id: "m2" } });
   });

@@ -232,6 +232,8 @@ export default function ChatWorkspace({
 
   const {
     feedRef,
+    feedContentRef,
+    composerContainerRef,
     messagesEndRef,
     unreadBelowCount,
     handleFeedScroll,
@@ -486,6 +488,8 @@ export default function ChatWorkspace({
           canEditRoom={Boolean(onEditRoom)}
           canDeleteRoom={Boolean(onDeleteRoom)}
           onlineCount={onlineUsers.length}
+          connected={connected}
+          loadingUsers={loadingUsers}
           onOpenRoomsDrawer={openRoomsDrawer}
           onOpenEditRoom={() => setEditingRoom(true)}
           onOpenDeleteRoom={() => setConfirmingDeleteRoom(true)}
@@ -505,6 +509,7 @@ export default function ChatWorkspace({
 
         <MessageFeed
           feedRef={feedRef}
+          feedContentRef={feedContentRef}
           messagesEndRef={messagesEndRef}
           messages={messages}
           currentUserId={currentUserId}
@@ -516,6 +521,7 @@ export default function ChatWorkspace({
           hasMoreHistory={hasMoreHistory}
           loadingMoreHistory={loadingMoreHistory}
           loadingHistory={loadingHistory}
+          dimmed={!connected && messages.length > 0}
           unreadDividerMessageId={unreadDividerMessageId}
           readStates={readStates}
           showReadReceipts={readReceipts}
@@ -534,34 +540,40 @@ export default function ChatWorkspace({
           onLoadMore={handleManualLoadMore}
         />
 
-        <div className="px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] shrink-0 relative">
-          <JumpToLatestPill
-            count={unreadBelowCount}
-            onClick={handleCombinedJump}
-          />
+        <div
+          ref={composerContainerRef}
+          className="px-4 pt-2 pb-[max(1rem,env(safe-area-inset-bottom))] shrink-0 relative"
+        >
+          <div className="mx-auto w-full max-w-[820px] relative">
+            <JumpToLatestPill
+              count={unreadBelowCount}
+              onClick={handleCombinedJump}
+            />
 
-          <TypingIndicator otherTyping={otherTyping} />
+            <TypingIndicator otherTyping={otherTyping} />
 
-          <MessageComposer
-            connected={connected}
-            roomLabel={isDirectRoom ? roomName : isPrivate ? roomName : `#${roomName}`}
-            isDirect={isDirectRoom}
-            mentionCandidates={isDirectRoom ? [] : combinedMentionCandidates}
-            replyingTo={replyingTo}
-            uploadsEnabled={uploadsEnabled}
-            draftAttachments={draftAttachments}
-            hasUploading={hasUploading}
-            uploadAnnouncement={uploadAnnouncement}
-            onAddFiles={addFiles}
-            onRetryConfirm={retryConfirm}
-            onRemoveDraft={removeDraft}
-            onClearDrafts={clearDrafts}
-            onCancelReply={() => setReplyingTo(null)}
-            onSearchMembers={onSearchMembers}
-            onSendMessage={onSendMessage}
-            onDraftChange={notifyDraftChange}
-            onStopTyping={stopTyping}
-          />
+            <MessageComposer
+              connected={connected}
+              roomLabel={isDirectRoom ? roomName : isPrivate ? roomName : `#${roomName}`}
+              isDirect={isDirectRoom}
+              currentUserId={currentUserId}
+              mentionCandidates={isDirectRoom ? [] : combinedMentionCandidates}
+              replyingTo={replyingTo}
+              uploadsEnabled={uploadsEnabled}
+              draftAttachments={draftAttachments}
+              hasUploading={hasUploading}
+              uploadAnnouncement={uploadAnnouncement}
+              onAddFiles={addFiles}
+              onRetryConfirm={retryConfirm}
+              onRemoveDraft={removeDraft}
+              onClearDrafts={clearDrafts}
+              onCancelReply={() => setReplyingTo(null)}
+              onSearchMembers={onSearchMembers}
+              onSendMessage={onSendMessage}
+              onDraftChange={notifyDraftChange}
+              onStopTyping={stopTyping}
+            />
+          </div>
         </div>
       </main>
 

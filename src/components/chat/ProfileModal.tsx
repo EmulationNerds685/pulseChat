@@ -37,6 +37,16 @@ export interface ProfileModalProps {
   ) => Promise<string | null>;
 }
 
+function isDesktopNotificationSupported(): boolean {
+  if (typeof window === "undefined" || !("Notification" in window)) {
+    return false;
+  }
+  const isTouchOnly = Boolean(
+    window.matchMedia?.("(hover: none) and (pointer: coarse)").matches
+  );
+  return !isTouchOnly;
+}
+
 export default function ProfileModal({
   open,
   onClose,
@@ -55,6 +65,7 @@ export default function ProfileModal({
   );
   const [readReceipts, setReadReceipts] = useState(initialReadReceipts);
   const [desktopNotifications, setDesktopNotifications] = useState(false);
+  const [notificationsSupported, setNotificationsSupported] = useState(true);
   const [notifHint, setNotifHint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -71,6 +82,7 @@ export default function ProfileModal({
       setNotifHint(null);
       setSaving(false);
       if (typeof window !== "undefined") {
+        setNotificationsSupported(isDesktopNotificationSupported());
         try {
           setDesktopNotifications(
             window.localStorage.getItem(MENTION_NOTIFICATIONS_STORAGE_KEY) ===
@@ -319,7 +331,7 @@ export default function ProfileModal({
             role="radiogroup"
             aria-labelledby="avatar-color-label"
             className={cn(
-              "flex flex-wrap items-center gap-2.5",
+              "grid grid-cols-4 gap-3 justify-items-center",
               !colorPickerEnabled && "opacity-45"
             )}
           >
@@ -342,7 +354,7 @@ export default function ProfileModal({
                   onKeyDown={(e) => handleSwatchKeyDown(index, e)}
                   onClick={() => setColor(swatch.hex)}
                   className={cn(
-                    "flex h-8 w-8 items-center justify-center rounded-full transition-transform duration-fast",
+                    "flex h-10 w-10 items-center justify-center rounded-full transition-transform duration-fast",
                     colorPickerEnabled
                       ? "cursor-pointer hover:scale-105"
                       : "cursor-not-allowed",
@@ -353,7 +365,7 @@ export default function ProfileModal({
                 >
                   {selected && (
                     <Check
-                      className="h-3.5 w-3.5 text-on-accent"
+                      className="h-4 w-4 text-on-accent"
                       aria-hidden="true"
                     />
                   )}
@@ -407,7 +419,12 @@ export default function ProfileModal({
 
         {/* Opt-in desktop notifications for mentions (localStorage only) */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-3 rounded-control border border-border bg-surface-raised/60 p-3">
+          <div
+            className={cn(
+              "flex items-center justify-between gap-3 rounded-control border border-border bg-surface-raised/60 p-3",
+              !notificationsSupported && "opacity-60"
+            )}
+          >
             <div className="flex items-start gap-2.5 min-w-0">
               <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-surface border border-border text-text-secondary">
                 <Bell className="h-3.5 w-3.5" aria-hidden="true" />
@@ -420,8 +437,9 @@ export default function ProfileModal({
                   Desktop notifications for mentions
                 </p>
                 <p className="text-2xs text-text-muted leading-snug">
-                  Notify in this browser when someone mentions you while the tab
-                  is hidden.
+                  {notificationsSupported
+                    ? "Notify in this browser when someone mentions you while the tab is hidden."
+                    : "Not supported on this device"}
                 </p>
               </div>
             </div>
@@ -429,14 +447,18 @@ export default function ProfileModal({
             <button
               type="button"
               role="switch"
-              aria-checked={desktopNotifications}
+              aria-checked={notificationsSupported ? desktopNotifications : false}
               aria-labelledby="profile-desktop-notif-label"
+              disabled={!notificationsSupported}
               onClick={() => {
-                void handleToggleDesktopNotifications();
+                if (notificationsSupported) {
+                  void handleToggleDesktopNotifications();
+                }
               }}
               className={cn(
-                "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-fast cursor-pointer",
-                desktopNotifications
+                "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-fast",
+                notificationsSupported ? "cursor-pointer" : "cursor-not-allowed",
+                notificationsSupported && desktopNotifications
                   ? "bg-accent"
                   : "bg-surface border border-border-strong"
               )}
@@ -444,19 +466,21 @@ export default function ProfileModal({
               <span
                 className={cn(
                   "inline-block h-4 w-4 rounded-full bg-on-accent shadow-sm transition-transform duration-fast",
-                  desktopNotifications ? "translate-x-6" : "translate-x-1"
+                  notificationsSupported && desktopNotifications
+                    ? "translate-x-6"
+                    : "translate-x-1"
                 )}
               />
             </button>
           </div>
-          {notifHint && (
+          {notificationsSupported && notifHint && (
             <p role="status" className="text-2xs text-warning-text px-1">
               {notifHint}
             </p>
           )}
         </div>
 
-        <div className="flex justify-end gap-2 pt-2 border-t border-border">
+        <div className="sticky bottom-0 -mx-5 px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-surface flex justify-end gap-2 border-t border-border">
           <Button
             variant="ghost"
             size="sm"

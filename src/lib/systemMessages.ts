@@ -1,5 +1,4 @@
 import type { ChatMessage } from "@/types/chat";
-import { MESSAGE_GROUP_WINDOW_MS } from "@/types/constants";
 
 export type TransformedFeedItem =
   | {
@@ -41,19 +40,36 @@ function getLocalDayKey(iso: string): string {
   return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
 
+export interface TransformSystemMessagesOptions {
+  /**
+   * Whether the active room is private.
+   * Because a user's first-ever join of a room cannot be determined client-side
+   * from ChatMessage alone, all join/leave system pills are hidden in public
+   * rooms, and only non-self join pills are kept in private rooms (room switches
+   * never display "left" in any room).
+   */
+  isPrivate?: boolean;
+}
+
 /**
  * Client-side transform to reduce system-message noise before grouping:
- * 1. Hides the current user's own "joined" system message.
- * 2. Collapses consecutive join + leave system messages for the same user within 5 minutes.
- * 3. Collapses runs of 3+ consecutive system messages on the same local day into an expandable summary pill.
+ * 1. Always hides "left" system messages (room switches must never display "left").
+ * 2. In public rooms (`!isPrivate`), hides all join/leave system pills (since first-ever
+ *    join cannot be determined client-side).
+ * 3. In private rooms (`isPrivate === true`), hides the current user's own "joined"
+ *    message and keeps other join pills.
+ * 4. Collapses runs of 3+ consecutive remaining system messages on the same local day
+ *    into an expandable summary pill.
  */
 export function transformSystemMessages(
   messages: ChatMessage[],
-  currentUsername?: string | null
+  currentUsername?: string | null,
+  options: TransformSystemMessagesOptions = {}
 ): TransformedFeedItem[] {
   const normalizedCurrentUser = currentUsername?.trim() || "";
+  const isPrivate = Boolean(options.isPrivate);
 
-  // Pass 1: filter own join & collapse consecutive same-user join -> leave within 5 minutes
+  // Pass 1: filter join/leave system messages per room privacy rules
   const compacted: ChatMessage[] = [];
 
   for (const msg of messages) {
@@ -64,39 +80,23 @@ export function transformSystemMessages(
 
     const parsed = parseSystemEvent(msg.content);
 
-    // (a) Hide current user's own "joined" message
+    // Never show "left" pills in any room (room switches must never display "left")
+    if (parsed?.action === "leave") {
+      continue;
+    }
+
+    // In public rooms, hide all join pills too (first-ever join cannot be determined client-side)
+    if (parsed?.action === "join" && !isPrivate) {
+      continue;
+    }
+
+    // In private rooms, hide current user's own "joined" message
     if (
       parsed?.action === "join" &&
       normalizedCurrentUser &&
       parsed.actor === normalizedCurrentUser
     ) {
       continue;
-    }
-
-    // (b) Collapse consecutive join -> leave for the same user within 5 minutes on the same local day
-    const prev = compacted[compacted.length - 1];
-    if (prev && prev.type === "system" && parsed?.action === "leave") {
-      const prevParsed = parseSystemEvent(prev.content);
-      if (prevParsed?.action === "join" && prevParsed.actor === parsed.actor) {
-        const prevMs = new Date(prev.timestamp).getTime();
-        const currMs = new Date(msg.timestamp).getTime();
-        const sameDay =
-          getLocalDayKey(prev.timestamp) === getLocalDayKey(msg.timestamp);
-        if (
-          sameDay &&
-          !Number.isNaN(prevMs) &&
-          !Number.isNaN(currMs) &&
-          currMs - prevMs >= 0 &&
-          currMs - prevMs <= MESSAGE_GROUP_WINDOW_MS
-        ) {
-          compacted[compacted.length - 1] = {
-            ...msg,
-            id: `${prev.id}__${msg.id}`,
-            content: `${parsed.actor} joined and left`,
-          };
-          continue;
-        }
-      }
     }
 
     compacted.push(msg);
@@ -128,10 +128,13 @@ export function transformSystemMessages(
     }
 
     if (run.length >= 3) {
+      const allJoins = run.every((item) => parseSystemEvent(item.content)?.action === "join");
       output.push({
         kind: "system-summary",
         id: `sys-summary-${run[0].id}`,
-        label: `${run.length} people joined or left`,
+        label: allJoins
+          ? `${run.length} people joined`
+          : `${run.length} system updates`,
         timestamp: run[run.length - 1].timestamp,
         items: run,
       });

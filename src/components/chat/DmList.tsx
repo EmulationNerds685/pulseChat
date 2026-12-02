@@ -74,7 +74,7 @@ export default function DmList({
               }
             }}
             className={cn(
-              "w-full min-h-9 flex items-center justify-between gap-2 rounded-control px-2 py-1.5 text-left text-sm transition duration-fast cursor-pointer",
+              "w-full min-h-11 flex items-center justify-between gap-2 rounded-control px-2 py-2 text-left text-sm transition duration-fast cursor-pointer",
               isActive
                 ? "bg-accent-soft text-text font-medium"
                 : unread > 0

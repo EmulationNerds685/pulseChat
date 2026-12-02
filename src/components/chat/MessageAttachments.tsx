@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 import { ImageOff } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { MessageAttachment } from "@/types/chat";
@@ -12,12 +12,42 @@ export interface MessageAttachmentsProps {
   standalone?: boolean;
 }
 
+const MAX_RENDERED_WIDTH_PX = 400;
+const MAX_RENDERED_HEIGHT_PX = 320;
+
 function computeAspectRatio(att: MessageAttachment): string {
   if (att.width && att.height && att.width > 0 && att.height > 0) {
     const ratio = Math.min(Math.max(att.width / att.height, 0.5), 2.5);
     return `${ratio.toFixed(3)} / 1`;
   }
   return "4 / 3";
+}
+
+function computeTileSizeStyle(
+  att: MessageAttachment,
+  isSingle: boolean
+): CSSProperties {
+  const maxW = isSingle ? MAX_RENDERED_WIDTH_PX : Math.floor((MAX_RENDERED_WIDTH_PX - 6) / 2);
+  const maxH = MAX_RENDERED_HEIGHT_PX;
+
+  if (att.width && att.height && att.width > 0 && att.height > 0) {
+    // Scale down to fit within maxW x maxH without ever upscaling small images
+    const scale = Math.min(1, maxW / att.width, maxH / att.height);
+    const width = Math.max(1, Math.round(att.width * scale));
+    const height = Math.max(1, Math.round(att.height * scale));
+    return {
+      aspectRatio: `${att.width} / ${att.height}`,
+      width: `${width}px`,
+      maxWidth: "100%",
+      maxHeight: `${height}px`,
+    };
+  }
+
+  return {
+    aspectRatio: computeAspectRatio(att),
+    maxWidth: `${maxW}px`,
+    maxHeight: `${maxH}px`,
+  };
 }
 
 function buildThumbnailUrl(url: string): string {
@@ -43,11 +73,9 @@ export default function MessageAttachments({
     <>
       <div
         className={cn(
-          "grid gap-1.5",
+          "grid gap-1.5 max-w-full sm:max-w-[400px]",
           !standalone && "mt-1.5",
-          isSingle
-            ? "grid-cols-1 max-w-[320px]"
-            : "grid-cols-2 max-w-[360px]",
+          isSingle ? "grid-cols-1" : "grid-cols-2",
           isMe ? "ml-auto" : "mr-auto"
         )}
       >
@@ -59,8 +87,8 @@ export default function MessageAttachments({
               type="button"
               onClick={() => setLightboxIndex(idx)}
               aria-label={`Open image ${att.fileName}`}
-              style={{ aspectRatio: computeAspectRatio(att) }}
-              className="group/att relative block w-full overflow-hidden rounded-control bg-surface-raised focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+              style={computeTileSizeStyle(att, isSingle)}
+              className="group/att relative block max-h-[280px] sm:max-h-[320px] overflow-hidden rounded-control bg-surface-raised/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
             >
               {isBroken ? (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 p-3 text-center text-text-muted">
@@ -81,7 +109,7 @@ export default function MessageAttachments({
                   onError={() =>
                     setBrokenIds((prev) => ({ ...prev, [att.id]: true }))
                   }
-                  className="h-full w-full object-cover transition-transform duration-fast group-hover/att:scale-[1.02]"
+                  className="h-full w-full max-w-full sm:max-w-[400px] max-h-[280px] sm:max-h-[320px] object-contain transition-transform duration-fast group-hover/att:scale-[1.02]"
                 />
               )}
             </button>

@@ -142,6 +142,7 @@ const MOCK_ONLINE: OnlineUser[] = [
 
 export default function ShellShowcase() {
   const [connected, setConnected] = useState(true);
+  const [loadingUsers, setLoadingUsers] = useState(false);
   const [isOwner, setIsOwner] = useState(true);
   const [manyRooms, setManyRooms] = useState(false);
   const [narrow, setNarrow] = useState(false);
@@ -193,6 +194,13 @@ export default function ShellShowcase() {
             onClick={() => setConnected((v) => !v)}
           >
             {connected ? "Connected" : "Disconnected"}
+          </Button>
+          <Button
+            size="sm"
+            variant={loadingUsers ? "primary" : "secondary"}
+            onClick={() => setLoadingUsers((v) => !v)}
+          >
+            Presence: {loadingUsers ? "Loading (–)" : "Loaded"}
           </Button>
           <Button
             size="sm"
@@ -335,6 +343,8 @@ export default function ShellShowcase() {
               canEditRoom={true}
               canDeleteRoom={true}
               onlineCount={MOCK_ONLINE.length}
+              connected={connected}
+              loadingUsers={loadingUsers}
               onOpenRoomsDrawer={() => setRoomsDrawerOpen(true)}
               onOpenEditRoom={() => setEditOpen(true)}
               onOpenDeleteRoom={() => setDeleteOpen(true)}

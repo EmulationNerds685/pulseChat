@@ -324,7 +324,7 @@ describe("MessageComposer", () => {
     );
 
     const textarea = screen.getByPlaceholderText(
-      "Reconnecting…"
+      "Waiting for connection…"
     ) as HTMLTextAreaElement;
     const sendButton = screen.getByLabelText(
       "Send message"
@@ -334,7 +334,7 @@ describe("MessageComposer", () => {
     expect(sendButton.disabled).toBe(true);
     expect(
       screen.getByText(
-        "Reconnecting… Messaging is paused until connection resumes."
+        "Reconnecting. Messaging is paused until connection resumes."
       )
     ).toBeTruthy();
   });

@@ -46,7 +46,7 @@ function RoomListItemComponent({
       onKeyDown={onKeyDown}
       onClick={() => onSelectRoom(room.id)}
       className={cn(
-        "w-full min-h-10 flex items-center justify-between gap-2 rounded-control px-2.5 py-2 text-sm transition duration-fast cursor-pointer",
+        "w-full min-h-11 flex items-center justify-between gap-2 rounded-control px-2.5 py-2 text-sm transition duration-fast cursor-pointer",
         isActive
           ? "bg-accent-soft text-text font-medium"
           : hasUnread
@@ -75,39 +75,31 @@ function RoomListItemComponent({
         <span className="truncate font-mono">{room.name}</span>
       </span>
 
-      <span className="flex items-center gap-1.5 shrink-0">
-        {hasMentions && (
-          <Badge
-            variant="count"
-            tone="warning"
-            className="font-mono text-2xs tabular-nums"
-          >
-            <span aria-hidden="true">@</span>
-          </Badge>
-        )}
-        {hasUnread && (
-          <Badge
-            variant="count"
-            tone="accent"
-            className="font-mono text-2xs tabular-nums"
-          >
-            <span aria-hidden="true">
-              {formatUnreadBadgeCount(unreadCount)}
-            </span>
-          </Badge>
-        )}
-        {unreadSrText && <span className="sr-only">{unreadSrText}</span>}
-        {room.userCount > 0 && (
-          <Badge
-            variant="count"
-            tone="neutral"
-            className="font-mono text-2xs tabular-nums"
-          >
-            {room.userCount}
-            <span className="sr-only"> online</span>
-          </Badge>
-        )}
-      </span>
+      {(hasMentions || hasUnread) && (
+        <span className="flex items-center gap-1.5 shrink-0">
+          {hasMentions && (
+            <Badge
+              variant="count"
+              tone="warning"
+              className="font-mono text-2xs tabular-nums"
+            >
+              <span aria-hidden="true">@</span>
+            </Badge>
+          )}
+          {hasUnread && (
+            <Badge
+              variant="count"
+              tone="accent"
+              className="font-mono text-2xs tabular-nums"
+            >
+              <span aria-hidden="true">
+                {formatUnreadBadgeCount(unreadCount)}
+              </span>
+            </Badge>
+          )}
+          {unreadSrText && <span className="sr-only">{unreadSrText}</span>}
+        </span>
+      )}
     </button>
   );
 }

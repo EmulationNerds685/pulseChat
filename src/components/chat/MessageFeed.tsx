@@ -24,6 +24,7 @@ function formatAnnouncement(msg: ChatMessage): string {
 
 export interface MessageFeedProps {
   feedRef: RefObject<HTMLDivElement | null>;
+  feedContentRef?: RefObject<HTMLDivElement | null>;
   messagesEndRef: RefObject<HTMLDivElement | null>;
   messages: ChatMessage[];
   currentUserId: string;
@@ -35,6 +36,7 @@ export interface MessageFeedProps {
   hasMoreHistory: boolean;
   loadingMoreHistory: boolean;
   loadingHistory?: boolean;
+  dimmed?: boolean;
   unreadDividerMessageId?: string | null;
   readStates?: RoomReadState[];
   showReadReceipts?: boolean;
@@ -57,6 +59,7 @@ export interface MessageFeedProps {
 
 export default function MessageFeed({
   feedRef,
+  feedContentRef,
   messagesEndRef,
   messages,
   currentUserId,
@@ -68,6 +71,7 @@ export default function MessageFeed({
   hasMoreHistory,
   loadingMoreHistory,
   loadingHistory = false,
+  dimmed = false,
   unreadDividerMessageId = null,
   readStates = [],
   showReadReceipts = false,
@@ -123,9 +127,11 @@ export default function MessageFeed({
   }, [messages, roomName, currentUserId, socketId]);
 
   const entries = useMemo(() => {
-    const transformed = transformSystemMessages(messages, currentUsername);
+    const transformed = transformSystemMessages(messages, currentUsername, {
+      isPrivate,
+    });
     return groupTransformedMessages(transformed);
-  }, [messages, currentUsername]);
+  }, [messages, currentUsername, isPrivate]);
 
   const latestOwnMessageId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -176,8 +182,16 @@ export default function MessageFeed({
         role="region"
         aria-label="Messages"
         onScroll={onScroll}
-        className="flex-1 overflow-y-auto px-4 py-5"
+        className="flex-1 overflow-y-auto px-4 pt-5 pb-7"
       >
+        <div
+          ref={feedContentRef}
+          className={
+            dimmed
+              ? "mx-auto w-full max-w-[820px] min-h-full flex flex-col opacity-75 transition-opacity duration-fast"
+              : "mx-auto w-full max-w-[820px] min-h-full flex flex-col transition-opacity duration-fast"
+          }
+        >
         {hasMoreHistory && (
           <div className="flex justify-center pb-3">
             <button
@@ -292,6 +306,7 @@ export default function MessageFeed({
         )}
 
         <div ref={messagesEndRef} />
+        </div>
       </div>
     </>
   );

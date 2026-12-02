@@ -129,6 +129,8 @@ export default function HomePage() {
   const dmsRef = useRef<DmSummary[]>([]);
   dmsRef.current = dms;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  messagesRef.current = messages;
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [nextHistoryCursor, setNextHistoryCursor] = useState<string | null>(
     null
@@ -366,24 +368,55 @@ export default function HomePage() {
       readStates?: RoomReadState[];
     }) => {
       if (roomId === currentRoomRef.current) {
+        const hadCachedForRoom = messagesRef.current.some(
+          (m) => m.roomId === roomId
+        );
         setMessages((prev) => {
-          // Keep any failed/sending local messages for this room across reconnects
-          const failedLocal = prev.filter(
-            (m) =>
-              m.roomId === roomId &&
-              (m.deliveryStatus === "failed" || m.deliveryStatus === "sending") &&
-              !history.some((h) => h.clientId && h.clientId === m.clientId)
+          const prevForRoom = prev.filter((m) => m.roomId === roomId);
+          if (prevForRoom.length === 0) {
+            return history;
+          }
+
+          // Silent reconnect resync: preserve older already-loaded pages that predate
+          // the latest history window, update overlapping messages in place, append new
+          // server messages without duplicates, and keep pending/failed local messages.
+          const historyById = new Map(history.map((m) => [m.id, m]));
+          const historyClientIds = new Set(
+            history.map((m) => m.clientId).filter(Boolean)
           );
-          return [...history, ...failedLocal];
+          const firstHistoryMs = history[0]
+            ? new Date(history[0].timestamp).getTime()
+            : Infinity;
+
+          const olderCached = prevForRoom.filter((m) => {
+            if (m.deliveryStatus === "sending" || m.deliveryStatus === "failed") {
+              return false;
+            }
+            if (historyById.has(m.id)) return false;
+            if (m.clientId && historyClientIds.has(m.clientId)) return false;
+            const ms = new Date(m.timestamp).getTime();
+            return !Number.isNaN(ms) && ms < firstHistoryMs;
+          });
+
+          const pendingLocal = prevForRoom.filter(
+            (m) =>
+              (m.deliveryStatus === "failed" || m.deliveryStatus === "sending") &&
+              !historyById.has(m.id) &&
+              !(m.clientId && historyClientIds.has(m.clientId))
+          );
+
+          return [...olderCached, ...history, ...pendingLocal];
         });
-        setHasMoreHistory(hasMore);
-        setNextHistoryCursor(nextCursor);
+        if (!hadCachedForRoom) {
+          setHasMoreHistory(hasMore);
+          setNextHistoryCursor(nextCursor);
+          setUnreadDividerMessageId(
+            findFirstUnreadMessageId(history, lastReadMessageId, userId)
+          );
+        }
         setLoadingMoreHistory(false);
         setLoadingHistory(false);
         setReadStates(initialReadStates ?? []);
-        setUnreadDividerMessageId(
-          findFirstUnreadMessageId(history, lastReadMessageId, userId)
-        );
       }
     };
 

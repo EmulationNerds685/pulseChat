@@ -22,6 +22,8 @@ interface RoomHeaderProps {
   canEditRoom: boolean;
   canDeleteRoom: boolean;
   onlineCount: number;
+  connected?: boolean;
+  loadingUsers?: boolean;
   onOpenRoomsDrawer: () => void;
   onOpenEditRoom: () => void;
   onOpenDeleteRoom: () => void;
@@ -37,6 +39,8 @@ export default function RoomHeader({
   canEditRoom,
   canDeleteRoom,
   onlineCount,
+  connected = true,
+  loadingUsers = false,
   onOpenRoomsDrawer,
   onOpenEditRoom,
   onOpenDeleteRoom,
@@ -256,11 +260,26 @@ export default function RoomHeader({
           <button
             type="button"
             onClick={onToggleUsersDrawer}
-            aria-label={`Show online users, ${onlineCount} online`}
+            aria-label={
+              !connected
+                ? "Show online users, reconnecting"
+                : loadingUsers
+                  ? "Show online users, loading"
+                  : `Show online users, ${onlineCount} online`
+            }
             className="min-h-10 flex items-center gap-1.5 rounded-control border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-text-secondary hover:border-border-strong hover:text-text transition duration-fast cursor-pointer xl:hidden"
           >
-            <Users className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-            <span className="font-mono tabular-nums">{onlineCount}</span>
+            <Users
+              className={
+                !connected || loadingUsers
+                  ? "h-3.5 w-3.5 text-text-muted"
+                  : "h-3.5 w-3.5 text-success"
+              }
+              aria-hidden="true"
+            />
+            <span className="font-mono tabular-nums">
+              {!connected || loadingUsers ? "–" : onlineCount}
+            </span>
           </button>
         )}
       </div>

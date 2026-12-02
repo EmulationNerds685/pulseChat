@@ -18,6 +18,7 @@ export interface MessageComposerProps {
   connected: boolean;
   roomLabel: string;
   isDirect?: boolean;
+  currentUserId?: string;
   mentionCandidates?: RoomMemberSummary[];
   replyingTo?: MessageReplyPreview | null;
   uploadsEnabled?: boolean;
@@ -70,6 +71,7 @@ export default function MessageComposer({
   connected,
   roomLabel,
   isDirect = false,
+  currentUserId,
   mentionCandidates = [],
   replyingTo = null,
   uploadsEnabled = false,
@@ -108,24 +110,37 @@ export default function MessageComposer({
     el.style.height = `${Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT_PX)}px`;
   }, [draft]);
 
+  const otherCandidates = useMemo(() => {
+    const seen = new Set<string>();
+    return mentionCandidates.filter((c) => {
+      if (currentUserId && c.userId === currentUserId) return false;
+      if (seen.has(c.userId)) return false;
+      seen.add(c.userId);
+      return true;
+    });
+  }, [mentionCandidates, currentUserId]);
+
   const filteredCandidates = useMemo(() => {
     if (!mentionTrigger) return [];
     const q = mentionTrigger.query.toLowerCase();
-    const seen = new Set<string>();
-    return mentionCandidates
-      .filter((c) => {
-        if (seen.has(c.userId)) return false;
-        seen.add(c.userId);
-        return !q || c.username.toLowerCase().startsWith(q);
-      })
+    return otherCandidates
+      .filter((c) => !q || c.username.toLowerCase().startsWith(q))
       .slice(0, 8);
-  }, [mentionTrigger, mentionCandidates]);
+  }, [mentionTrigger, otherCandidates]);
 
-  const mentionOpen =
+  const showNoOneElse =
+    !isDirect &&
+    connected &&
+    mentionTrigger !== null &&
+    otherCandidates.length === 0;
+
+  const hasMentionOptions =
     !isDirect &&
     connected &&
     mentionTrigger !== null &&
     filteredCandidates.length > 0;
+
+  const mentionOpen = hasMentionOptions || showNoOneElse;
 
   useEffect(() => {
     setActiveOptionIdx(0);
@@ -255,28 +270,30 @@ export default function MessageComposer({
     }
 
     if (mentionOpen) {
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        setActiveOptionIdx((i) => (i + 1) % filteredCandidates.length);
-        return;
-      }
-      if (e.key === "ArrowUp") {
-        e.preventDefault();
-        setActiveOptionIdx(
-          (i) => (i - 1 + filteredCandidates.length) % filteredCandidates.length
-        );
-        return;
-      }
-      if (e.key === "Enter" || e.key === "Tab") {
-        e.preventDefault();
-        const chosen = filteredCandidates[activeOptionIdx];
-        if (chosen) selectMention(chosen);
-        return;
-      }
       if (e.key === "Escape") {
         e.preventDefault();
         setMentionTrigger(null);
         return;
+      }
+      if (hasMentionOptions) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          setActiveOptionIdx((i) => (i + 1) % filteredCandidates.length);
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          setActiveOptionIdx(
+            (i) => (i - 1 + filteredCandidates.length) % filteredCandidates.length
+          );
+          return;
+        }
+        if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          const chosen = filteredCandidates[activeOptionIdx];
+          if (chosen) selectMention(chosen);
+          return;
+        }
       }
     }
 
@@ -301,7 +318,7 @@ export default function MessageComposer({
 
   return (
     <div className="relative">
-      {mentionOpen && (
+      {hasMentionOptions && (
         <div
           id={listboxId}
           role="listbox"
@@ -343,14 +360,24 @@ export default function MessageComposer({
         </div>
       )}
 
+      {showNoOneElse && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute left-0 right-0 bottom-full mb-2 z-30 rounded-card border border-border bg-surface px-3 py-2.5 text-xs text-text-muted shadow-2xl"
+        >
+          No one else to mention
+        </div>
+      )}
+
       <div
         role="combobox"
         aria-label={`Message ${roomLabel} composer`}
         aria-haspopup="listbox"
-        aria-expanded={mentionOpen}
-        aria-controls={mentionOpen ? listboxId : undefined}
+        aria-expanded={hasMentionOptions}
+        aria-controls={hasMentionOptions ? listboxId : undefined}
         className={cn(
-          "flex flex-col rounded-card border transition duration-fast",
+          "flex flex-col overflow-hidden rounded-card border transition duration-fast",
           connected
             ? "border-border bg-surface focus-within:border-accent-hover/70 focus-within:ring-2 focus-within:ring-accent-soft"
             : "border-warning/30 bg-surface/60"
@@ -532,13 +559,13 @@ export default function MessageComposer({
             }}
             disabled={!connected}
             aria-autocomplete="list"
-            aria-controls={mentionOpen ? listboxId : undefined}
+            aria-controls={hasMentionOptions ? listboxId : undefined}
             aria-activedescendant={activeOptionId}
             aria-label={
               connected ? `Message ${roomLabel}` : "Reconnecting to server"
             }
             aria-describedby={shortcutHintId}
-            placeholder={connected ? "Send a message" : "Reconnecting…"}
+            placeholder={connected ? "Send a message" : "Waiting for connection…"}
             className={cn(
               "flex-1 resize-none overflow-y-auto bg-transparent px-2 py-1.5 text-sm leading-relaxed text-text placeholder:text-text-muted focus:outline-none max-h-48",
               !connected && "cursor-not-allowed opacity-70"
@@ -576,15 +603,9 @@ export default function MessageComposer({
         </div>
 
         {!connected && (
-          <div className="flex items-center gap-2 border-t border-warning/20 bg-warning-soft px-3 py-1.5 text-xs text-warning-text rounded-b-card">
-            <span
-              className="h-1.5 w-1.5 rounded-full bg-warning shrink-0"
-              aria-hidden="true"
-            />
-            <span>
-              Reconnecting… Messaging is paused until connection resumes.
-            </span>
-          </div>
+          <span role="status" aria-live="polite" className="sr-only">
+            Reconnecting. Messaging is paused until connection resumes.
+          </span>
         )}
       </div>
 

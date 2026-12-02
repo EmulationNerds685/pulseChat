@@ -10,11 +10,13 @@ import type { RoomReadState } from "@/types/chat";
 export interface SeenByIndicatorProps {
   readers: RoomReadState[];
   isDirect?: boolean;
+  inline?: boolean;
 }
 
 export default function SeenByIndicator({
   readers,
   isDirect = false,
+  inline = false,
 }: SeenByIndicatorProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -49,10 +51,14 @@ export default function SeenByIndicator({
     };
   }, [open]);
 
+  const wrapperClass = inline
+    ? "relative h-5 inline-flex items-center justify-end gap-1.5"
+    : "relative h-5 mt-1 flex items-center justify-end gap-1.5";
+
   if (isDirect && hasReaders) {
     const readAt = readers[0]?.readAt;
     return (
-      <div className="relative h-5 mt-1 flex items-center justify-end gap-1.5">
+      <div className={wrapperClass}>
         <span
           className="inline-flex items-center px-1 text-2xs text-text-muted"
           title={readAt ? `Seen ${formatFullTimestamp(readAt)}` : undefined}
@@ -67,7 +73,7 @@ export default function SeenByIndicator({
   return (
     <div
       ref={containerRef}
-      className="relative h-5 mt-1 flex items-center justify-end gap-1.5"
+      className={wrapperClass}
       onMouseEnter={() => {
         if (hasReaders) setOpen(true);
       }}

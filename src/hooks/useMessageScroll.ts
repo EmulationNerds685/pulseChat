@@ -40,6 +40,8 @@ export function useMessageScroll({
   const [unreadBelowCount, setUnreadBelowCount] = useState(0);
 
   const feedRef = useRef<HTMLDivElement | null>(null);
+  const feedContentRef = useRef<HTMLDivElement | null>(null);
+  const composerContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
   const prevScrollSnapshotRef = useRef<{
@@ -128,6 +130,35 @@ export function useMessageScroll({
     }
   }, [otherTypingCount]);
 
+  // Keep scroll pinned to bottom when near bottom and feed content, composer, or visualViewport resizes
+  useEffect(() => {
+    const pinToBottomIfNear = () => {
+      const feed = feedRef.current;
+      if (!feed || !isNearBottomRef.current) return;
+      feed.scrollTop = feed.scrollHeight;
+    };
+
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(pinToBottomIfNear)
+        : null;
+
+    const feedContent = feedContentRef.current;
+    const composer = composerContainerRef.current;
+    if (observer) {
+      if (feedContent) observer.observe(feedContent);
+      if (composer) observer.observe(composer);
+    }
+
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    vv?.addEventListener("resize", pinToBottomIfNear);
+
+    return () => {
+      observer?.disconnect();
+      vv?.removeEventListener("resize", pinToBottomIfNear);
+    };
+  }, [currentRoomId]);
+
   const capturePrependSnapshot = useCallback(() => {
     const feed = feedRef.current;
     if (!feed) return;
@@ -177,6 +208,8 @@ export function useMessageScroll({
 
   return {
     feedRef,
+    feedContentRef,
+    composerContainerRef,
     messagesEndRef,
     unreadBelowCount,
     handleFeedScroll,

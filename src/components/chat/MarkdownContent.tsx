@@ -103,7 +103,9 @@ function renderTextWithMentions(
         className={cn(
           "inline-flex items-center rounded px-1 py-0.5 font-medium",
           isSelfMention
-            ? "bg-accent text-on-accent ring-1 ring-accent-hover/60"
+            ? isMe
+              ? "bg-canvas/25 text-on-accent font-semibold"
+              : "bg-accent-soft text-text font-semibold"
             : isMe
               ? "bg-canvas/25 text-on-accent"
               : "bg-accent-soft text-accent-text"
